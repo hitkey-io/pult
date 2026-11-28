@@ -1,12 +1,13 @@
 {
-  "version": "0.3.0",
-  "sha256": "b61becdb81f9713099d1ecd2bac50a94b7eaa92800fc1766e8611df20f09bb29",
-  "size": 15981772,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.3.0/Pult-0.3.0.dmg",
+  "version": "0.3.1",
+  "sha256": "4f6998a66bf4e5f1caae2bca3fba7b6ef7584e395fe51d589a1877cc94aba912",
+  "size": 15990344,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.3.1/Pult-0.3.1.dmg",
   "notes": [
-    "Sessions now run inside Pult, in each project's terminal, instead of in the background under Claude Code. macOS permissions (files, App Management and others) are granted to Pult, not to a new Claude Code binary after every Claude update.",
-    "Pult remembers which sessions were running: after it quits, crashes or updates, it starts them again with the same conversation, and a turn that was cut off is continued by itself.",
-    "Quitting or updating while sessions are answering asks first: quit now, or quit when they are done.",
-    "On the first launch the background sessions of earlier versions move into Pult; the conversations stay as they are."
+    "Sessions keep Claude Code's fullscreen view: the input line and the status no longer jump up and down",
+    "A session moved from GLM to Claude (or back) answers with the project's models, not the ones of its last reply",
+    "Models are chosen per project in the Session panel (Claude or GLM); the title bar chip and the \"all projects\" switch are gone",
+    "Settings → Models only connects GLM: Claude is always there, GLM is added with its key and can be disconnected; new projects use Claude",
+    "Pult asks macOS for screen recording at launch, so it is already listed in Settings → Privacy → Screen Recording: only the switch is left to turn on"
   ]
 }
