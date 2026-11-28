@@ -1076,11 +1076,6 @@ impl SettingsView {
         let claude = SettingGroup::new().title(t("models.claude_group")).item(claude_item);
         let mut glm = SettingGroup::new().title(t("models.glm_group"));
         if connected {
-            let projects: SharedString = if glm_projects.is_empty() {
-                t("models.glm_projects_none").into()
-            } else {
-                glm_projects.join(", ").into()
-            };
             let disconnect = {
                 let (view, workspace, names) = (view.clone(), workspace.clone(), glm_projects.clone());
                 move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1124,7 +1119,6 @@ impl SettingsView {
                 .item(key_item)
                 .item(main_item)
                 .item(small_item)
-                .item(SettingItem::new(t("models.glm_projects_title"), SettingField::render(|_, _, _| div())).description(projects))
                 .item(SettingItem::render(move |_, _, _| {
                     h_flex().w_full().justify_end().child(
                         Button::new("models-disconnect").outline().danger().label(t("models.disconnect")).on_click(disconnect.clone()),
