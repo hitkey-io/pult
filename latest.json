@@ -1,9 +1,10 @@
 {
-  "version": "0.3.3",
-  "sha256": "bf6d510a2cf04933764830837520ad3fe84e06b64d4b00374c588f0b9f8c3336",
-  "size": 15980495,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.3.3/Pult-0.3.3.dmg",
+  "version": "0.3.4",
+  "sha256": "19013280f9dc1540e627ef57a3df1ccd33b94aa4eb89dfff0514b96d7a8ae6ad",
+  "size": 15990845,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.3.4/Pult-0.3.4.dmg",
   "notes": [
-    "Programs in sessions can ask macOS for the camera, microphone, contacts, calendars, location, photos and AppleScript: Pult now declares them as a terminal does, and macOS shows its request instead of refusing silently"
+    "Settings → General shows whether programs in sessions may record the screen; \"Open Settings…\" opens the right page and shows Pult in Finder to drag into the list (macOS no longer adds apps there by itself)",
+    "Pult no longer asks for screen recording at every launch"
   ]
 }
