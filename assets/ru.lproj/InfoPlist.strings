@@ -1,0 +1,16 @@
+"NSAppleEventsUsageDescription" = "Программа в Пульте хочет использовать AppleScript.";
+"NSBluetoothAlwaysUsageDescription" = "Программа в Пульте хочет использовать Bluetooth.";
+"NSCalendarsUsageDescription" = "Программа в Пульте хочет использовать ваши календари.";
+"NSCalendarsFullAccessUsageDescription" = "Программа в Пульте хочет использовать ваши календари.";
+"NSRemindersUsageDescription" = "Программа в Пульте хочет использовать ваши напоминания.";
+"NSRemindersFullAccessUsageDescription" = "Программа в Пульте хочет использовать ваши напоминания.";
+"NSCameraUsageDescription" = "Программа в Пульте хочет использовать камеру.";
+"NSMicrophoneUsageDescription" = "Программа в Пульте хочет использовать микрофон.";
+"NSContactsUsageDescription" = "Программа в Пульте хочет использовать ваши контакты.";
+"NSLocalNetworkUsageDescription" = "Программа в Пульте хочет подключаться к устройствам в локальной сети.";
+"NSLocationUsageDescription" = "Программа в Пульте хочет знать ваше местоположение.";
+"NSLocationWhenInUseUsageDescription" = "Программа в Пульте хочет знать ваше местоположение.";
+"NSLocationAlwaysUsageDescription" = "Программа в Пульте хочет знать ваше местоположение.";
+"NSPhotoLibraryUsageDescription" = "Программа в Пульте хочет использовать вашу медиатеку.";
+"NSSpeechRecognitionUsageDescription" = "Программа в Пульте хочет использовать распознавание речи.";
+"NSSystemAdministrationUsageDescription" = "Программе в Пульте нужны права администратора.";

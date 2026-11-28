@@ -45,15 +45,35 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>ru</string></array>
+  <key>NSAppleEventsUsageDescription</key><string>A program running in Pult wants to use AppleScript.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>A program running in Pult wants to use Bluetooth.</string>
+  <key>NSCalendarsUsageDescription</key><string>A program running in Pult wants to use your calendars.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>A program running in Pult wants to use your calendars.</string>
+  <key>NSRemindersUsageDescription</key><string>A program running in Pult wants to use your reminders.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>A program running in Pult wants to use your reminders.</string>
+  <key>NSCameraUsageDescription</key><string>A program running in Pult wants to use the camera.</string>
+  <key>NSMicrophoneUsageDescription</key><string>A program running in Pult wants to use the microphone.</string>
+  <key>NSContactsUsageDescription</key><string>A program running in Pult wants to use your contacts.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>A program running in Pult wants to reach devices on your local network.</string>
+  <key>NSLocationUsageDescription</key><string>A program running in Pult wants to use your location.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>A program running in Pult wants to use your location.</string>
+  <key>NSLocationAlwaysUsageDescription</key><string>A program running in Pult wants to use your location.</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>A program running in Pult wants to use your photo library.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>A program running in Pult wants to use speech recognition.</string>
+  <key>NSSystemAdministrationUsageDescription</key><string>A program running in Pult needs administrator permission.</string>
 </dict>
 </plist>
 PLIST
+# What macOS shows when a program in a session asks for access (camera, contacts…), in the system language.
+cp -R assets/en.lproj assets/ru.lproj "$APP/Contents/Resources/"
 # Signing: with a Developer ID (SIGN_IDENTITY) use the hardened runtime and a timestamp, as Apple
 # notarization requires; without it sign ad hoc, which only works on this Mac.
 if [ -n "${SIGN_IDENTITY:-}" ]; then
-  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+  codesign --force --options runtime --timestamp --entitlements assets/Pult.entitlements --sign "$SIGN_IDENTITY" "$APP"
 else
-  codesign --force --sign - "$APP"
+  codesign --force --entitlements assets/Pult.entitlements --sign - "$APP"
 fi
 rm -rf "$FINAL"
 mv "$APP" "$FINAL"

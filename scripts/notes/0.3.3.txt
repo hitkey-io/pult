@@ -1,0 +1,1 @@
+Programs in sessions can ask macOS for the camera, microphone, contacts, calendars, location, photos and AppleScript: Pult now declares them as a terminal does, and macOS shows its request instead of refusing silently
