@@ -171,6 +171,16 @@ pub struct ProgramStatus {
 
 impl EventEmitter<ProgramStatus> for Terminal {}
 
+/// A project terminal's process ended by itself (not closed by Pult): its pid, and the last line it left on the
+/// screen (what Claude Code said last — often the reason).
+pub struct ProcessExited {
+    pub id: String,
+    pub pid: Option<u32>,
+    pub last_line: Option<String>,
+}
+
+impl EventEmitter<ProcessExited> for Terminal {}
+
 /// Emulator and PTY events arrive on the reader thread — forward them to the UI through a channel.
 #[derive(Clone)]
 struct Listener(mpsc::UnboundedSender<TermEvent>);
@@ -203,8 +213,10 @@ impl Dimensions for GridSize {
 
 struct Session {
     cwd: PathBuf,
-    /// Arguments for `/bin/zsh` — used to restart the process on Enter after it exits.
+    /// The program, its arguments and extra environment — used to restart the process on Enter after it exits.
+    program: PathBuf,
     args: Vec<String>,
+    env: Vec<(String, String)>,
     pid: Option<u32>,
     term: Arc<FairMutex<Term<Listener>>>,
     pty: EventLoopSender,
@@ -212,6 +224,8 @@ struct Session {
     exited: bool,
     /// When the process was started: a program that has just started is still drawing itself.
     opened: std::time::Instant,
+    /// Tells this process's events from those of a later one under the same project key.
+    serial: u64,
     _events: Task<()>,
     _status: Task<()>,
 }
@@ -230,6 +244,10 @@ impl Drop for Session {
 
 pub struct Terminal {
     sessions: HashMap<String, Session>,
+    /// Closed terminals whose process hasn't exited yet: their output is still read (and dropped), or a program
+    /// that keeps writing — Claude Code mid-turn — blocks on a full PTY and never gets to handle its SIGHUP.
+    closing: Vec<Session>,
+    next_serial: u64,
     /// A project key that changed while its terminal was running (`rekey`): the process still reports
     /// events under the key it was started with.
     aliases: HashMap<String, String>,
@@ -275,6 +293,8 @@ impl Terminal {
     pub fn new(font_size: Option<f32>, cx: &mut Context<Self>) -> Self {
         Self {
             sessions: HashMap::new(),
+            closing: Vec::new(),
+            next_serial: 0,
             aliases: HashMap::new(),
             current: None,
             focus_handle: cx.focus_handle().tab_stop(true),
@@ -298,23 +318,45 @@ impl Terminal {
         cx.notify();
     }
 
-    /// Run `/bin/zsh <args>` in the project terminal; if the same process is already running, keep it.
-    pub fn open(&mut self, id: &str, cwd: PathBuf, args: Vec<String>, cx: &mut Context<Self>) {
-        if self
-            .sessions
-            .get(id)
-            .is_some_and(|session| session.args == args && !session.exited)
+    /// Run a program in the project terminal (a Claude Code session: `sessions::launch`); if the same process is
+    /// already running, keep it. Returns the process id.
+    pub fn run(&mut self, id: &str, cwd: PathBuf, launch: crate::sessions::Launch, cx: &mut Context<Self>) -> Option<u32> {
+        if let Some(session) = self.sessions.get(id).filter(|session| !session.exited)
+            && session.program == launch.program
+            && session.args == launch.args
         {
-            return;
+            return session.pid;
         }
         self.close(id, cx);
-        self.spawn(id.to_string(), cwd, args, cx);
+        self.spawn(id.to_string(), cwd, launch, cx);
         cx.notify();
+        self.pid(id)
     }
 
-    /// Close the project terminal's process (the background Claude session keeps living).
+    /// Close the project terminal: its process gets SIGHUP (Claude Code finishes writing the transcript and exits).
+    /// Until it has exited its output is still read; one still there after 10 s gets SIGKILL.
     pub fn close(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.sessions.remove(id);
+        if let Some(session) = self.sessions.remove(id) {
+            match session.pid.filter(|pid| !session.exited && crate::sessions::alive(*pid)) {
+                Some(pid) => {
+                    signal(pid, libc::SIGHUP);
+                    let serial = session.serial;
+                    self.closing.push(session);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_secs(10)).await;
+                        let _ = this.update(cx, |this, _| {
+                            if this.closing.iter().any(|session| session.serial == serial) {
+                                signal(pid, libc::SIGKILL);
+                            }
+                        });
+                        cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                        let _ = this.update(cx, |this, _| this.closing.retain(|session| session.serial != serial));
+                    })
+                    .detach();
+                }
+                None => drop(session),
+            }
+        }
         cx.emit(ProgramStatus { id: id.to_string(), report: None });
     }
 
@@ -348,6 +390,26 @@ impl Terminal {
         }
         session.write(format!("{command}\r").into_bytes());
         true
+    }
+
+    /// Type text into the input line of the project's program, only if that line is empty; Enter is not pressed
+    /// (sent together, Claude Code reads it as part of a paste: a line break, not "send"). `true` if typed.
+    pub fn type_text(&mut self, id: &str, text: &str) -> bool {
+        let Some(session) = self.sessions.get(id).filter(|session| !session.exited) else {
+            return false;
+        };
+        if !input_is_empty(&session.term.lock()) {
+            return false;
+        }
+        session.write(text.as_bytes().to_vec());
+        true
+    }
+
+    /// Bytes straight into the project's terminal (checks without clicks: `PULT_DO_FILE`).
+    pub fn write_raw(&mut self, id: &str, bytes: Vec<u8>) {
+        if let Some(session) = self.sessions.get(id).filter(|session| !session.exited) {
+            session.write(bytes);
+        }
     }
 
     /// How long the project's terminal process has been running.
@@ -444,7 +506,8 @@ impl Terminal {
         }
     }
 
-    fn spawn(&mut self, id: String, cwd: PathBuf, args: Vec<String>, cx: &mut Context<Self>) {
+    fn spawn(&mut self, id: String, cwd: PathBuf, launch: crate::sessions::Launch, cx: &mut Context<Self>) {
+        let crate::sessions::Launch { program, args, env: extra } = launch;
         self.aliases.remove(&id);
         let size = self.grid_size();
         let (sender, mut events) = mpsc::unbounded();
@@ -455,15 +518,16 @@ impl Terminal {
         };
         let term = Arc::new(FairMutex::new(Term::new(config, &size, listener.clone())));
 
-        let mut env = HashMap::new();
+        // The login environment first: the terminal's own variables win over it.
+        let mut env: HashMap<String, String> = extra.iter().cloned().collect();
         env.insert("TERM".to_string(), "xterm-256color".to_string());
         env.insert("COLORTERM".to_string(), "truecolor".to_string());
-        if std::env::var_os("LANG").is_none() {
+        if std::env::var_os("LANG").is_none() && !env.contains_key("LANG") {
             // An app launched from Finder has no LANG — without it zsh breaks Cyrillic.
             env.insert("LANG".to_string(), "en_US.UTF-8".to_string());
         }
         let options = tty::Options {
-            shell: Some(tty::Shell::new("/bin/zsh".into(), args.clone())),
+            shell: Some(tty::Shell::new(program.to_string_lossy().into_owned(), args.clone())),
             working_directory: Some(cwd.clone()),
             drain_on_exit: false,
             env,
@@ -491,10 +555,12 @@ impl Terminal {
 
         let session_id = id.clone();
         let status_id = id.clone();
+        let serial = self.next_serial;
+        self.next_serial += 1;
         let status = cx.spawn(async move |this, cx| {
             while let Some(report) = status_rx.next().await {
                 let alive = this
-                    .update(cx, |this, cx| this.on_program_status(&status_id, report, cx))
+                    .update(cx, |this, cx| this.on_program_status(&status_id, serial, report, cx))
                     .is_ok();
                 if !alive {
                     break;
@@ -504,7 +570,7 @@ impl Terminal {
         let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 let alive = this
-                    .update(cx, |this, cx| this.on_term_event(&session_id, event, cx))
+                    .update(cx, |this, cx| this.on_term_event(&session_id, serial, event, cx))
                     .is_ok();
                 if !alive {
                     break;
@@ -515,13 +581,16 @@ impl Terminal {
             id,
             Session {
                 cwd,
+                program,
                 args,
+                env: extra,
                 pid,
                 term,
                 pty,
                 size,
                 exited: false,
                 opened: std::time::Instant::now(),
+                serial,
                 _events: events,
                 _status: status,
             },
@@ -541,17 +610,27 @@ impl Terminal {
     }
 
     /// A program in a project terminal reported its state; the window shows it for that project.
-    fn on_program_status(&mut self, id: &str, report: crate::program_status::Report, cx: &mut Context<Self>) {
+    fn on_program_status(&mut self, id: &str, serial: u64, report: crate::program_status::Report, cx: &mut Context<Self>) {
         let id = self.live_key(id);
+        if self.sessions.get(&id).is_none_or(|session| session.serial != serial) {
+            return;
+        }
         crate::program_status::trace(&format!("{id} {}", report.describe()));
         if self.sessions.contains_key(&id) {
             cx.emit(ProgramStatus { id, report: Some(report) });
         }
     }
 
-    fn on_term_event(&mut self, id: &str, event: TermEvent, cx: &mut Context<Self>) {
+    fn on_term_event(&mut self, id: &str, serial: u64, event: TermEvent, cx: &mut Context<Self>) {
         let id = self.live_key(id);
         let id = id.as_str();
+        // An event of a closed terminal (or of an earlier process under this key): only its exit matters.
+        if self.sessions.get(id).is_none_or(|session| session.serial != serial) {
+            if matches!(event, TermEvent::ChildExit(_) | TermEvent::Exit) {
+                self.closing.retain(|session| session.serial != serial);
+            }
+            return;
+        }
         let reported_size = self
             .sessions
             .get(id)
@@ -595,6 +674,8 @@ impl Terminal {
                 if !session.exited {
                     session.exited = true;
                     ended = true;
+                    let last_line = last_line(&session.term.lock());
+                    cx.emit(ProcessExited { id: id.to_string(), pid: session.pid, last_line });
                     write_note(
                         &session.term,
                         t("terminal.disconnected_from_claude_session_press"),
@@ -663,10 +744,15 @@ impl Terminal {
         if self.sessions.get(&id).is_some_and(|session| session.exited) {
             if keystroke.key == "enter" {
                 if let Some(session) = self.sessions.remove(&id) {
-                    let (cwd, args) = (session.cwd.clone(), session.args.clone());
+                    let cwd = session.cwd.clone();
+                    let launch = crate::sessions::Launch {
+                        program: session.program.clone(),
+                        args: session.args.clone(),
+                        env: session.env.clone(),
+                    };
                     drop(session);
                     cx.emit(ProgramStatus { id: id.clone(), report: None });
-                    self.spawn(id, cwd, args, cx);
+                    self.spawn(id, cwd, launch, cx);
                     cx.notify();
                 }
                 cx.stop_propagation();
@@ -1086,6 +1172,25 @@ fn input_line(term: &Term<Listener>) -> String {
         .trim_start_matches(['>', '❯', '›'])
         .trim()
         .to_string()
+}
+
+/// A signal to a process the terminal started.
+fn signal(pid: u32, signal: i32) {
+    if let Ok(pid) = libc::pid_t::try_from(pid) {
+        // SAFETY: a signal to the terminal's own child, checked alive by the caller.
+        unsafe { libc::kill(pid, signal) };
+    }
+}
+
+/// The last line with text on the screen, the cursor's row or above it.
+fn last_line(term: &Term<Listener>) -> Option<String> {
+    let cursor = term.grid().cursor.point.line.0;
+    (0..=cursor.max(0)).rev().find_map(|line| {
+        let row = &term.grid()[alacritty_terminal::index::Line(line)];
+        let text: String = (0..term.columns()).map(|column| row[Column(column)].c).collect();
+        let text = text.trim_matches(|char: char| char.is_whitespace() || char == '│' || char == '\0' || char == '─');
+        (!text.is_empty()).then(|| text.to_string())
+    })
 }
 
 /// The input line is empty: nothing under the cursor, and no text on the line above it either (a command whose

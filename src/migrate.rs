@@ -251,14 +251,16 @@ impl Move {
                 .filter_map(|agent| agent.cwd.clone())
                 .find(|cwd| self.needs_move(cwd))
         };
-        // Pult's terminals were just closed — the Claude processes in them don't exit right away.
-        let mut agents = sessions::agents();
-        for _ in 0..5 {
+        // Pult's terminals were just closed — the Claude processes in them don't exit right away, and on the way out
+        // they still append to the transcript at the old path: wait for them.
+        let running = || sessions::agents_from_live(&sessions::live_sessions());
+        let mut agents = running();
+        for _ in 0..40 {
             if open(&agents).is_none() {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(600));
-            agents = sessions::agents();
+            std::thread::sleep(Duration::from_millis(250));
+            agents = running();
         }
         if let Some(cwd) = open(&agents) {
             return Err(tr!("migrate.claude_code_is_open_in", cwd = crate::projects::display_path(&cwd)));
@@ -727,7 +729,7 @@ impl Move {
 fn respawn(jobs: &[Job]) -> Vec<String> {
     jobs.iter()
         .filter(|job| job.pid.is_some())
-        .filter(|job| sessions::respawn(&job.short).is_err())
+        .filter(|job| !sessions::respawn(&job.short))
         .map(|job| job.short.clone())
         .collect()
 }

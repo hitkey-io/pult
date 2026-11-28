@@ -309,11 +309,6 @@ pub fn provider_from_key(key: &str) -> Option<Provider> {
 /// The settings file GLM sessions are started with.
 const GLM_SESSION: &str = "glm-session.json";
 
-/// Whether a `--settings` value is Pult's GLM file.
-pub fn is_glm_flag(value: &str) -> bool {
-    value.ends_with(&format!("/{GLM_SESSION}"))
-}
-
 /// Write the GLM session settings: the shared-checkout setting every Pult session has, plus GLM's variables.
 /// Returns its path. A missing key is an error.
 pub fn write_glm_session(paths: &Paths) -> Result<PathBuf, String> {
@@ -346,28 +341,21 @@ pub fn refresh_glm_session(paths: &Paths) {
     }
 }
 
-/// Once, on a Mac where the old global switch left GLM in `~/.claude/settings.json`: the file goes back to Claude,
-/// GLM becomes the default, and the background sessions Pult started are told to come back on GLM (their
-/// `respawnFlags`; the running processes keep what they have until they restart). `true` — moved over.
+/// Once, on a Mac where the old global switch left GLM in `~/.claude/settings.json`: the file goes back to Claude and
+/// GLM becomes the default (Pult starts every session with its project's models). `true` — moved over.
 pub fn migrate_global(paths: &Paths) -> bool {
     if current(paths) != Provider::Glm || !load(paths).has_key() {
         return false;
     }
-    let Ok(glm) = write_glm_session(paths) else {
+    if write_glm_session(paths).is_err() {
         return false;
-    };
+    }
     if apply(paths, Provider::Claude).is_err() {
         return false;
     }
     let mut config = load(paths);
     config.default_glm = true;
     let _ = save(paths, &config);
-    let glm = glm.to_string_lossy().into_owned();
-    if let Ok(jobs) = fs::read_dir(paths.claude.join("jobs")) {
-        for job in jobs.filter_map(Result::ok) {
-            crate::sessions::replace_settings_flag(&job.path().join("state.json"), &glm, false);
-        }
-    }
     true
 }
 
@@ -438,7 +426,7 @@ mod tests {
         assert!(session_flag(&paths, Provider::Glm).is_err(), "no key — no GLM");
         with_key(&paths);
         let flag = session_flag(&paths, Provider::Glm).unwrap();
-        assert!(is_glm_flag(&flag) && !is_glm_flag(crate::sessions::SHARED_CHECKOUT[1]));
+        assert!(flag.ends_with(GLM_SESSION), "the GLM flag is the session file");
         let file: Value = serde_json::from_str(&fs::read_to_string(&flag).unwrap()).unwrap();
         assert_eq!(file["worktree"]["bgIsolation"], "none");
         assert_eq!(file["env"]["ANTHROPIC_BASE_URL"], "https://api.z.ai/api/anthropic");
@@ -450,20 +438,15 @@ mod tests {
     }
 
     #[test]
-    fn the_old_global_glm_moves_to_a_default_and_the_sessions_follow() {
+    fn the_old_global_glm_moves_to_a_default() {
         let paths = scratch("migrate");
         with_key(&paths);
         fs::write(settings_path(&paths), json!({"model": "opus"}).to_string()).unwrap();
         apply(&paths, Provider::Glm).unwrap();
-        let job = paths.claude.join("jobs/abc12345/state.json");
-        fs::create_dir_all(job.parent().unwrap()).unwrap();
-        fs::write(&job, json!({"respawnFlags": ["--settings", crate::sessions::SHARED_CHECKOUT[1]]}).to_string()).unwrap();
         assert!(migrate_global(&paths));
         assert_eq!(current(&paths), Provider::Claude, "settings.json is Claude's again");
         assert_eq!(settings(&paths), json!({"model": "opus"}));
         assert!(load(&paths).default_glm);
-        let flags: Value = serde_json::from_str(&fs::read_to_string(&job).unwrap()).unwrap();
-        assert!(is_glm_flag(flags["respawnFlags"][1].as_str().unwrap()));
         assert!(!migrate_global(&paths), "once");
     }
 

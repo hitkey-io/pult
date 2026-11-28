@@ -497,17 +497,33 @@ impl Updater {
                 this.phase = Phase::Installing;
                 cx.notify();
             });
-            let mut prefs = prefs();
-            prefs.installed = Some(release.version.clone());
-            save_prefs(&prefs);
-            if let Err(error) = swap(&bundle, &staged) {
-                let _ = fs::remove_dir_all(&staged);
-                let _ = this.update(cx, |this, cx| fail(this, error, cx));
-                return;
-            }
-            // The window gets to show "Installing", then Pult quits — the script installs the new one and opens it.
-            cx.background_executor().timer(Duration::from_millis(800)).await;
-            cx.update(|cx| cx.quit());
+            // The sessions run in Pult's terminals: with turns going on, the person decides when to update
+            // (`exit.rs`). Once they are closed, the script waits for Pult to quit, installs the new one and opens it.
+            let updater = this.clone();
+            let then: crate::exit::Then = Box::new(move |cx| {
+                let mut prefs = prefs();
+                prefs.installed = Some(release.version.clone());
+                save_prefs(&prefs);
+                if let Err(error) = swap(&bundle, &staged) {
+                    let _ = fs::remove_dir_all(&staged);
+                    let _ = updater.update(cx, |this, cx| fail(this, error, cx));
+                    return;
+                }
+                cx.spawn(async move |cx| {
+                    // The window gets to show "Installing", then Pult quits.
+                    cx.background_executor().timer(Duration::from_millis(800)).await;
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            });
+            let back = this.clone();
+            let cancelled: crate::exit::Then = Box::new(move |cx| {
+                let _ = back.update(cx, |this, cx| {
+                    this.phase = Phase::Available;
+                    cx.notify();
+                });
+            });
+            cx.update(|cx| crate::exit::request(crate::exit::Exit::Update, then, Some(cancelled), cx));
         })
         .detach();
     }

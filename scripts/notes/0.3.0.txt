@@ -1,0 +1,4 @@
+Sessions now run inside Pult, in each project's terminal, instead of in the background under Claude Code. macOS permissions (files, App Management and others) are granted to Pult, not to a new Claude Code binary after every Claude update.
+Pult remembers which sessions were running: after it quits, crashes or updates, it starts them again with the same conversation, and a turn that was cut off is continued by itself.
+Quitting or updating while sessions are answering asks first: quit now, or quit when they are done.
+On the first launch the background sessions of earlier versions move into Pult; the conversations stay as they are.

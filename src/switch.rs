@@ -2,8 +2,9 @@
 //! restart of the running sessions with their new `--settings`, with its progress. One project at a time is
 //! `Workspace::switch_project_provider`; the settings themselves are `models`.
 //!
-//! Running sessions always restart: a Claude Code process reads its settings when it starts. `claude stop` + the
-//! new flag + `respawn` keep the session id, name and conversation; a turn that was running is cut off, which is
+//! Running sessions always restart: a Claude Code process reads its settings when it starts. Pult closes the
+//! session's terminal, waits for the process to exit and starts it again with the new `--settings`
+//! (`Workspace::relaunch`): the session id, name and conversation stay; a turn that was running is cut off, which is
 //! why the window asks first.
 
 use gpui_kit::component::{
@@ -23,19 +24,15 @@ use gpui_kit::{
 
 use crate::i18n::t;
 use crate::models::{self, Provider};
-use crate::sessions;
 use crate::sync::Paths;
 use crate::workspace::Workspace;
 
-/// A running background session of a project: what the restart needs to know about it.
+/// A project whose session runs in Pult: what the restart needs to know about it.
 #[derive(Clone, Debug)]
 pub struct Target {
     /// The project's id.
     pub id: String,
     pub name: String,
-    /// Claude Code's short id of the background session.
-    pub short: String,
-    pub pid: Option<u32>,
     /// A turn is going on (or waits for a decision): a restart cuts it off.
     pub working: bool,
 }
@@ -58,8 +55,6 @@ enum Phase {
 pub struct SwitchView {
     workspace: WeakEntity<Workspace>,
     to: Provider,
-    /// The `--settings` value the sessions come back with.
-    flag: String,
     targets: Vec<Target>,
     phase: Phase,
     /// `go` has been called: the work is under way (or done).
@@ -78,25 +73,16 @@ impl SwitchView {
             return;
         }
         self.phase = Phase::Run { done: 0 };
-        let (targets, workspace, flag) = (self.targets.clone(), self.workspace.clone(), self.flag.clone());
+        let targets = self.targets.clone();
         let ids: Vec<String> = targets.iter().map(|target| target.id.clone()).collect();
-        let _ = workspace.update(cx, |this, cx| this.models_restarting(&ids, cx));
+        // All at once: the sessions are independent, and the switch should take effect now.
+        let tasks = self.workspace.update(cx, |this, cx| this.relaunch_all(&ids, cx)).unwrap_or_default();
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            // All at once: the sessions are independent, and the switch should take effect now.
-            let tasks: Vec<_> = targets
-                .iter()
-                .cloned()
-                .map(|target| {
-                    let flag = flag.clone();
-                    cx.background_spawn(async move { (target.name.clone(), sessions::switch_settings(&target.short, target.pid, &flag)) })
-                })
-                .collect();
             let mut failed = Vec::new();
-            for task in tasks {
-                let (name, result) = task.await;
-                if result.is_err() {
-                    failed.push(name);
+            for (task, target) in tasks.into_iter().zip(targets) {
+                if !task.await {
+                    failed.push(target.name);
                 }
                 let _ = this.update(cx, |this, cx| {
                     if let Phase::Run { done } = &mut this.phase {
@@ -111,8 +97,7 @@ impl SwitchView {
     }
 
     fn finish(&mut self, failed: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self.targets.iter().map(|target| target.id.clone()).collect();
-        let _ = self.workspace.update(cx, |ws, cx| ws.models_switched(&ids, cx));
+        let _ = self.workspace.update(cx, |ws, cx| ws.models_switched(cx));
         if failed.is_empty() {
             window.close_dialog(cx);
             window.push_notification(
@@ -182,11 +167,11 @@ pub fn prepare(paths: &Paths, to: Provider) -> Result<String, String> {
     Ok(flag)
 }
 
-/// Restart the running sessions of all projects on `to` (`flag` — from `prepare`). The caller has already saved the
-/// choice and checked that there are sessions to restart.
-pub fn start(workspace: WeakEntity<Workspace>, to: Provider, flag: String, targets: Vec<Target>, window: &mut Window, cx: &mut App) {
+/// Restart the running sessions of all projects on `to`. The caller has already saved the choice (`prepare`) and
+/// checked that there are sessions to restart.
+pub fn start(workspace: WeakEntity<Workspace>, to: Provider, targets: Vec<Target>, window: &mut Window, cx: &mut App) {
     let turns = targets.iter().any(|target| target.working);
-    let view = cx.new(|_| SwitchView { workspace, to, flag, targets, phase: if turns { Phase::Ask } else { Phase::Run { done: 0 } }, started: false });
+    let view = cx.new(|_| SwitchView { workspace, to, targets, phase: if turns { Phase::Ask } else { Phase::Run { done: 0 } }, started: false });
     show(view.clone(), window, cx);
     if !turns {
         // Not right now: the caller is the Workspace in the middle of its own update, and `go` updates it.
@@ -196,7 +181,7 @@ pub fn start(workspace: WeakEntity<Workspace>, to: Provider, flag: String, targe
 
 /// For checking the look without sessions: `PULT_DIALOG=switch-ask|switch-run|switch-failed`.
 pub fn demo(workspace: WeakEntity<Workspace>, kind: &str, window: &mut Window, cx: &mut App) {
-    let target = |name: &str, working: bool| Target { id: name.into(), name: name.into(), short: String::new(), pid: None, working };
+    let target = |name: &str, working: bool| Target { id: name.into(), name: name.into(), working };
     let targets = vec![target("WILLOW", true), target("EMBER", true), target("MAPLE", false), target("LOTUS", false)];
     let phase = match kind {
         "switch-run" => Phase::Run { done: 1 },
@@ -205,7 +190,7 @@ pub fn demo(workspace: WeakEntity<Workspace>, kind: &str, window: &mut Window, c
         "switch-failed" => Phase::Failed(vec!["EMBER".into(), "MAPLE".into()]),
         _ => Phase::Ask,
     };
-    let view = cx.new(|_| SwitchView { workspace, to: Provider::Glm, flag: String::new(), targets, phase, started: false });
+    let view = cx.new(|_| SwitchView { workspace, to: Provider::Glm, targets, phase, started: false });
     show(view.clone(), window, cx);
     // `switch-go`: the real run on made-up sessions, as if "Switch and restart" was pressed.
     if kind == "switch-go" {

@@ -7,6 +7,7 @@ mod claude;
 mod ideas;
 mod code;
 mod dialogs;
+mod exit;
 mod journal;
 mod lsp;
 mod migrate;
@@ -15,6 +16,7 @@ mod presence;
 mod program_status;
 mod projects;
 mod rename;
+mod runs;
 mod sessions;
 mod settings;
 mod switch;
@@ -108,7 +110,7 @@ use gpui_kit::{
 };
 
 /// Pult's main window — for commands that come from the menu or the settings window.
-struct MainWorkspace(WeakEntity<workspace::Workspace>);
+struct MainWorkspace(WeakEntity<workspace::Workspace>, gpui_kit::AnyWindowHandle);
 
 impl Global for MainWorkspace {}
 
@@ -129,11 +131,29 @@ fn open_main(cx: &mut App) {
         window_min_size: Some(size(px(720.), px(480.))),
         ..TitleBar::window_options()
     };
-    let (_, workspace) = gpui_kit::open_window(options, cx, |window, cx| {
+    let (handle, workspace) = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| workspace::Workspace::new(window, cx))
     })
     .expect("failed to open the window");
-    cx.set_global(MainWorkspace(workspace.downgrade()));
+    // The sessions run in this window's terminals: closing it would stop them. With sessions running, the red button
+    // and ⌘W hide Pult instead (the Dock icon brings it back); quitting goes through ⌘Q and its question.
+    let guard = workspace.downgrade();
+    let _ = handle.update(cx, move |_, window, cx| {
+        window.on_window_should_close(cx, move |_, cx| {
+            let running = guard.upgrade().is_some_and(|workspace| workspace.read(cx).has_sessions());
+            if running {
+                cx.hide();
+            }
+            !running
+        });
+    });
+    cx.set_global(MainWorkspace(workspace.downgrade(), handle));
+}
+
+/// The main window's workspace and the window itself, while it is open.
+pub(crate) fn main_workspace(cx: &App) -> Option<(gpui_kit::Entity<workspace::Workspace>, gpui_kit::AnyWindowHandle)> {
+    let main = cx.try_global::<MainWorkspace>()?;
+    Some((main.0.upgrade()?, main.1))
 }
 
 /// A "Window" menu command for the window currently in front (main or settings).
@@ -264,14 +284,23 @@ fn main() {
             i18n::apply(projects::saved_language());
             Theme::change(ThemeMode::Light, None, cx);
 
-            cx.on_action(|_: &Quit, cx| cx.quit());
+            // Quitting stops the sessions (they run in Pult's terminals): with turns going on, it asks first.
+            cx.on_action(|_: &Quit, cx| exit::request(exit::Exit::Quit, Box::new(|cx| cx.quit()), None, cx));
             cx.on_action(|_: &HideApp, cx| cx.hide());
             cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
             cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
             cx.on_action(|_: &Minimize, cx| with_active_window(cx, |window, _| window.minimize_window()));
             cx.on_action(|_: &Zoom, cx| with_active_window(cx, |window, _| window.zoom_window()));
             cx.on_action(|_: &ToggleFullscreen, cx| with_active_window(cx, |window, _| window.toggle_fullscreen()));
-            cx.on_action(|_: &CloseWindow, cx| with_active_window(cx, |window, _| window.remove_window()));
+            cx.on_action(|_: &CloseWindow, cx| {
+                // The main window with sessions in it is hidden, not closed (see `open_main`).
+                let main = main_workspace(cx).filter(|(workspace, _)| workspace.read(cx).has_sessions()).map(|(_, handle)| handle);
+                if main.is_some() && cx.active_window() == main {
+                    cx.hide();
+                    return;
+                }
+                with_active_window(cx, |window, _| window.remove_window());
+            });
             cx.on_action(|_: &About, cx| {
                 with_active_window(cx, |window, cx| {
                     let title = SharedString::from(tr!("app.pult_env", env = env!("CARGO_PKG_VERSION")));
@@ -344,6 +373,29 @@ fn main() {
                     workspace.update(cx, |workspace, cx| workspace.run_script(&script, window, cx));
                 });
             }
+            // The same while Pult runs: commands written to the file `PULT_DO_FILE` names are run and the file removed.
+            if let Some(file) = std::env::var_os("PULT_DO_FILE").map(std::path::PathBuf::from)
+                && let Some(window) = cx.windows().first().copied()
+            {
+                cx.spawn(async move |cx| {
+                    loop {
+                        cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+                        let Ok(script) = std::fs::read_to_string(&file) else { continue };
+                        let _ = std::fs::remove_file(&file);
+                        let done = cx.update(|cx| {
+                            let Some((workspace, _)) = main_workspace(cx) else { return true };
+                            let _ = window.update(cx, |_, window, cx| {
+                                workspace.update(cx, |workspace, cx| workspace.run_script(script.trim(), window, cx));
+                            });
+                            false
+                        });
+                        if done {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
             // Check the subproject windows' look: `PULT_DIALOG=split|subproject|remove|remove-project|palette`
             // (with `PULT_SHOW=<project key>` to pick the project and `PULT_SUB_NAMES=A|B` to fill the fields).
             if let Ok(dialog) = std::env::var("PULT_DIALOG")
@@ -354,6 +406,11 @@ fn main() {
                     "subproject" => window.dispatch_action(Box::new(NewSubproject), cx),
                     "remove" => window.dispatch_action(Box::new(RemoveProject), cx),
                     "palette" => window.dispatch_action(Box::new(OpenPalette), cx),
+                    kind if kind.starts_with("exit-") => {
+                        if let Some(workspace) = cx.try_global::<MainWorkspace>().and_then(|main| main.0.upgrade()) {
+                            exit::demo(workspace.downgrade(), kind, window, cx);
+                        }
+                    }
                     kind if kind.starts_with("switch-") => {
                         if let Some(workspace) = cx.try_global::<MainWorkspace>().and_then(|main| main.0.upgrade()) {
                             switch::demo(workspace.downgrade(), kind, window, cx);

@@ -44,23 +44,25 @@ use crate::dialogs::{self, PaletteAction};
 use crate::migrate::{self, Move};
 use crate::projects::{Project, ProjectStore, ThemePref, display_path, key_for, split_key};
 use crate::rename::{self, Target};
-use crate::sessions::{self, Activity, Agent, StartError, Transcript};
+use crate::sessions::{self, Activity, Agent, Transcript};
 use crate::program_status::{Report, State};
-use crate::terminal::{self, ClearBlocked, FontSizeChanged, ProgramStatus, Terminal};
+use crate::terminal::{self, ClearBlocked, FontSizeChanged, ProcessExited, ProgramStatus, Terminal};
 
-/// How often the live registry is read (`~/.claude/sessions`): files only, no process is started.
+/// How often the live registry is read (`~/.claude/sessions`): files only, no process is started. What the running
+/// sessions do, and which are running at all, comes from there.
 const LIVE_TICK: Duration = Duration::from_secs(1);
-/// How often Claude Code's supervisor is asked for the whole list (`claude agents` — a process each time). It is the
-/// only source for stopped and failed sessions and for sessions nobody has seen yet; what the running ones are doing
-/// comes from the registry in between.
+/// How often the slower work runs: the memory of the session processes (`ps`), projects and sessions from other
+/// computers, presence, the code rows.
 const FULL: Duration = Duration::from_secs(15);
 /// The same while macOS is short of memory.
 const FULL_PRESSED: Duration = Duration::from_secs(45);
-/// A list requested early (a process came or went) is still asked for no more often than this.
-const FULL_SOON: Duration = Duration::from_secs(3);
+/// At most this many sessions start at once when Pult starts again the ones that were running.
+const STARTS_AT_ONCE: usize = 2;
+/// How long to wait for a closed session's process to exit before starting it again.
+const EXIT_WAIT: Duration = Duration::from_secs(10);
 
-/// What one full poll brings: the sessions (`None` — Claude Code didn't answer), the memory of their processes,
-/// whether `claude` is missing, and the live registry as it was at that moment.
+/// What one full poll brings: the running sessions, the memory of their processes, whether `claude` is missing,
+/// and the live registry it was read from.
 type Polled = (Option<Vec<Agent>>, HashMap<u32, u64>, bool, HashMap<u32, sessions::Live>);
 
 /// Folder move progress — shown by the move window.
@@ -130,24 +132,34 @@ pub struct Workspace {
     glm_key: bool,
     glm_main: String,
 
-    /// Last response of `claude agents --json`.
+    /// The running `claude` processes, Pult's and others', from the live registry (`sessions::agents_from_live`).
     agents: Vec<Agent>,
-    /// The session list has been received at least once: before that, "Claude Code has no such session" means nothing.
+    /// The first full poll is done: before that, "no such session is running" means nothing.
     agents_loaded: bool,
-    /// A `claude agents` poll is under way: no second one is started meanwhile.
+    /// A full poll is under way: no second one is started meanwhile.
     polling: bool,
-    /// When the last full poll ended, and whether the registry showed a reason to ask again soon.
+    /// When the last full poll ended.
     last_full: Option<std::time::Instant>,
-    want_full: bool,
     /// What the running processes wrote about themselves at the last read (see `sessions::Live`).
     live: HashMap<u32, sessions::Live>,
-    /// The start time of each process as of the last full poll: a pid with another start time is another process,
-    /// whose registry file must not be applied to the list's entry for the old one.
-    proc_starts: HashMap<u32, String>,
-    /// Registry processes the supervisor's list didn't contain at the last full poll (not asked about again).
-    unlisted: HashSet<u32>,
-    /// Empty lists in a row from Claude Code after a non-empty one (an overloaded supervisor answers `[]`).
-    empty_polls: u8,
+    /// Pult's own session processes: project → pid of the `claude` in its terminal. Pult started them; they end when
+    /// Pult closes the terminal (pause, restart, quit) or by themselves (`ended`).
+    procs: HashMap<String, u32>,
+    /// Projects whose session process ended by itself (not by Pult): the last line it left in the terminal.
+    ended: HashMap<String, Option<String>>,
+    /// What `run.json` holds now (`runs.rs`): which sessions were running and whether a turn went on.
+    runs: crate::runs::Runs,
+    /// `run.json` was read at launch and the sessions in it were queued: from now on it is kept up to date.
+    runs_loaded: bool,
+    /// Sessions that were running when Pult last stopped and are not started again yet, in order; each with whether
+    /// its turn was cut off.
+    to_start: std::collections::VecDeque<(String, bool)>,
+    /// Projects whose cut-off turn Pult continues once the session is ready: when it was started.
+    continue_turn: HashMap<String, std::time::Instant>,
+    /// Pult is quitting or updating: its own closing of the terminals is not "the sessions stopped".
+    quitting: bool,
+    /// Pult 0.2's background sessions are being stopped to start again in Pult's terminals (once, `begin_runs`).
+    moving_in: bool,
     /// The "Code" row of the session panel, refreshed with every poll (no file reads while drawing).
     code_rows: HashMap<String, crate::code::Summary>,
     /// Sessions pinned during this run: a new one may still be empty and missing from Claude
@@ -203,6 +215,7 @@ pub struct Workspace {
     /// still reports under the key it began with.
     rekeyed: HashMap<String, String>,
     _appearance: Option<gpui_kit::Subscription>,
+    _quit: Option<gpui_kit::Subscription>,
 }
 
 impl Workspace {
@@ -241,6 +254,7 @@ impl Workspace {
             }
         })
         .detach();
+        cx.subscribe(&terminal, |this, _, event: &ProcessExited, cx| this.on_exit(event, cx)).detach();
         cx.subscribe_in(&terminal, window, |_, _, event: &ClearBlocked, window, cx| {
             window.push_notification(
                 Notification::info(tr!("workspace.event_is_turned_off_in", event = event.0)),
@@ -276,11 +290,15 @@ impl Workspace {
             agents_loaded: false,
             polling: false,
             last_full: None,
-            want_full: false,
             live: HashMap::new(),
-            proc_starts: HashMap::new(),
-            unlisted: HashSet::new(),
-            empty_polls: 0,
+            procs: HashMap::new(),
+            ended: HashMap::new(),
+            runs: crate::runs::Runs::default(),
+            runs_loaded: false,
+            to_start: Default::default(),
+            continue_turn: HashMap::new(),
+            quitting: false,
+            moving_in: false,
             code_rows: HashMap::new(),
             bound_here: HashSet::new(),
             memory: HashMap::new(),
@@ -309,8 +327,16 @@ impl Workspace {
             typed: HashMap::new(),
             rename_failed: HashSet::new(),
             _appearance: None,
+            _quit: None,
         };
         this.apply_theme(cx);
+        // However Pult goes away (⌘Q, an update, logout or shutdown): `run.json` keeps what was running, and Pult's
+        // own closing of the terminals isn't taken for the sessions stopping.
+        this._quit = Some(cx.on_app_quit(|this, _| {
+            this.record_runs();
+            this.quitting = true;
+            async {}
+        }));
         // System: the theme follows the macOS appearance.
         this._appearance = Some(cx.observe_window_appearance(window, |this, _, cx| {
             if this.store.theme() == ThemePref::System {
@@ -360,11 +386,9 @@ impl Workspace {
             // The launch selection is not the user opening a subproject: a folded project stays folded.
             this.reveal = None;
         }
-        // Polls run in the background only — the window never waits for `claude`: under memory pressure a slow
-        // answer would freeze it. The whole list from `claude agents` comes right away,
-        // then every `FULL` (less often when memory is short), sooner when the registry shows a process that came
-        // or went; never two at once. In between, every second, the live registry is read from files: what the
-        // running sessions do is as fresh as before without a process started every few seconds.
+        // Polls run in the background only — the window never waits for them. Every second the live registry is read
+        // from files (which sessions run and what they do); every `FULL` (less often when memory is short) the slower
+        // work runs too; never two at once.
         cx.spawn(async move |this, cx| {
             let mut first = true;
             loop {
@@ -375,13 +399,11 @@ impl Workspace {
                 let pressed = cx.background_spawn(async { sessions::memory_pressure() >= 2 }).await;
                 let every = if pressed { FULL_PRESSED } else { FULL };
                 let Ok(full) = this.update(cx, |this, _| {
-                    let since = this.last_full.map(|at| at.elapsed());
-                    let go = since.is_none_or(|since| since >= every || (this.want_full && since >= FULL_SOON));
+                    let go = this.last_full.is_none_or(|at| at.elapsed() >= every);
                     if go && this.polling {
                         return false;
                     }
                     if go {
-                        this.want_full = false;
                         this.polling = true;
                     }
                     go
@@ -419,24 +441,30 @@ impl Workspace {
         self.projects.iter().find(|project| project.id() == id)
     }
 
-    /// The session as Claude Code sees it. One that failed at startup (`failed`, e.g. "source session … not found")
-    /// Pult ignores: it can't be attached, only started again.
-    /// The pinned session failed at Claude Code (and wasn't paused here): its short id.
-    fn failed(&self, project: &Project) -> Option<String> {
-        if self.paused.contains(project.id()) || self.starting.contains(project.id()) {
-            return None;
+    /// The running process of a session: Pult's own first (another `claude` may have the same conversation open in
+    /// another terminal).
+    fn agent(&self, session: &str) -> Option<&Agent> {
+        let mut found = self.agents.iter().filter(|agent| agent.session_id == session);
+        let first = found.next()?;
+        if self.is_ours(first) {
+            return Some(first);
         }
-        let session = project.session()?;
-        let failed = |agent: &&Agent| agent.session_id == session && agent.state.as_deref() == Some("failed") && agent.pid.is_none();
-        // Only when no live entry of the same session exists.
-        if self.agent(session).is_some_and(Agent::is_running) {
-            return None;
-        }
-        self.agents.iter().find(failed).and_then(|agent| agent.id.clone())
+        found.find(|agent| self.is_ours(agent)).or(Some(first))
     }
 
-    fn agent(&self, session: &str) -> Option<&Agent> {
-        self.agents.iter().find(|agent| agent.session_id == session && agent.state.as_deref() != Some("failed"))
+    /// The process is one Pult started in a project terminal.
+    fn is_ours(&self, agent: &Agent) -> bool {
+        agent.pid.is_some_and(|pid| self.procs.values().any(|ours| *ours == pid))
+    }
+
+    /// The project's background session of Pult 0.2 is being moved into Pult's terminal right now.
+    fn moving_in_here(&self, project: &Project) -> bool {
+        self.moving_in && project.session().and_then(|session| self.agent(session)).is_some_and(Agent::is_background)
+    }
+
+    /// The project's session process is Pult's and still runs (it may not be in the registry yet).
+    fn runs_here(&self, id: &str) -> bool {
+        self.procs.get(id).is_some_and(|pid| sessions::alive(*pid))
     }
 
     /// The project's session runs on another computer (and not here): that computer's name.
@@ -455,6 +483,15 @@ impl Workspace {
         // only lost its connection must not have its sessions started a second time).
         let silent = remote.silent(now) && remote.active_at > claimed;
         (remote.active(now) || taking || silent).then(|| remote.device.clone())
+    }
+
+    /// The session ran on another computer after it last ran here (or never ran here).
+    fn last_ran_elsewhere(&self, session: &str) -> bool {
+        let Some(remote) = self.remote.get(session) else {
+            return false;
+        };
+        let here = self.presence.active.get(session).copied().max(self.presence.claimed.get(session).copied()).unwrap_or(0);
+        remote.active_at > here
     }
 
     /// Continue here: ask the other computer for the session. It pauses it, the whole conversation
@@ -682,11 +719,7 @@ impl Workspace {
             })
             .collect();
         for (id, session) in asked {
-            if let Some(short) = self.agent(&session).filter(|agent| agent.is_background()).and_then(|agent| agent.id.clone()) {
-                cx.background_spawn(async move { sessions::stop(&short) }).detach();
-            } else {
-                self.terminal.update(cx, |terminal, cx| terminal.close(&id, cx));
-            }
+            self.stop_process(&id, cx);
             self.paused.insert(id.clone());
             self.releasing.insert(id, session);
         }
@@ -758,11 +791,16 @@ impl Workspace {
         if !project.exists() {
             return None;
         }
-        if self.starting.contains(project.id()) || self.handoff.contains_key(project.id()) || self.restoring.contains_key(project.id()) {
+        if self.starting.contains(project.id())
+            || self.handoff.contains_key(project.id())
+            || self.restoring.contains_key(project.id())
+            || self.to_start.iter().any(|(id, _)| id == project.id())
+            || self.moving_in_here(project)
+        {
             return Some(Activity::Working);
         }
-        // The session failed: the person decides (Try Again or a new session).
-        if self.failed(project).is_some() {
+        // The session ended by itself: the person decides (Try Again or a new session).
+        if self.ended.contains_key(project.id()) {
             return Some(Activity::Waiting);
         }
         // The code from another computer didn't go into place: the person decides.
@@ -777,53 +815,27 @@ impl Workspace {
         if let Some(report) = self.program_status.get(project.id()) {
             return Some(activity_of(report.state));
         }
-        Some(self.agent(session).map(Agent::activity).unwrap_or(Activity::Stopped))
-    }
-
-    /// Why projects went on pause by themselves — `pause.log` in the data folder (a pause the person asked for
-    /// is in `paused` and isn't logged). `None` — Claude Code didn't answer the poll.
-    fn log_pauses(&self, before: Option<&HashSet<String>>) {
-        let path = crate::sync::Paths::real().app.join("pause.log");
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or_default();
-        let mut lines = Vec::new();
-        match before {
-            None => lines.push(format!("{stamp} claude agents didn't answer; previous list kept")),
-            Some(before) => {
-                for project in &self.projects {
-                    if before.contains(project.id()) || self.paused.contains(project.id()) || !self.is_paused(project) {
-                        continue;
-                    }
-                    let session = project.session().unwrap_or_default();
-                    let why = match self.agents.iter().find(|agent| agent.session_id == session) {
-                        Some(agent) => format!("claude reports state={:?} status={:?} pid={:?}", agent.state, agent.status, agent.pid),
-                        None => format!("session not in claude agents ({} listed)", self.agents.len()),
-                    };
-                    lines.push(format!("{stamp} {} {}: {why}", project.id(), sessions::short_id(session)));
-                }
-            }
-        }
-        if lines.is_empty() {
-            return;
-        }
-        if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 256 << 10) {
-            let _ = std::fs::rename(&path, path.with_extension("log.old"));
-        }
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-            use std::io::Write as _;
-            let _ = writeln!(file, "{}", lines.join("\n"));
+        match self.agent(session) {
+            Some(agent) => Some(agent.activity()),
+            // Pult's process has started and Claude Code hasn't written about itself yet.
+            None if self.runs_here(project.id()) => Some(Activity::Working),
+            None => Some(Activity::Stopped),
         }
     }
 
-    /// Project is paused: paused here, or its session was stopped (`claude stop`), and
-    /// Continue hasn't been pressed yet. Pult doesn't start a session Claude Code doesn't know either.
-    /// Opening such a project doesn't continue it: only the Continue button does.
+    /// Project is paused: paused here, or its session has no process and wasn't started in this run (Pult doesn't
+    /// start it again after a launch unless it was running when Pult stopped — `runs.rs`). Opening such a project
+    /// doesn't continue it: only the Continue button does.
     fn is_paused(&self, project: &Project) -> bool {
         let id = project.id();
         if self.paused.contains(id) {
             return true;
         }
+        if self.runs_here(id) || self.to_start.iter().any(|(queued, _)| queued == id) {
+            return false;
+        }
         match project.session().and_then(|session| self.agent(session)) {
-            Some(agent) => agent.is_stopped() && !self.resumed.contains(id),
+            Some(agent) => !agent.is_running() && !self.resumed.contains(id),
             None => !self.resumed.contains(id),
         }
     }
@@ -896,8 +908,9 @@ impl Workspace {
             .filter(|project| project.session().is_some() && !self.is_paused(project))
             .map(|project| project.id().to_string())
             .collect();
+        // Their `claude` processes exit (SIGHUP); the move waits for that before touching the transcripts.
         for project in &inside {
-            self.terminal.update(cx, |terminal, cx| terminal.close(project.id(), cx));
+            self.stop_process(project.id(), cx);
             self.pending_bind.remove(project.id());
         }
         self.sync_terminal(cx);
@@ -931,21 +944,24 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Move finished: sessions are up — show them.
+    /// Move finished: the sessions that ran start again, at the new paths.
     pub(crate) fn end_move(&mut self, cx: &mut Context<Self>) {
         self.moving = None;
-        for id in std::mem::take(&mut self.moving_live) {
-            self.paused.remove(&id);
-            self.resumed.insert(id);
-        }
-        self.refresh(cx);
-        cx.notify();
+        self.start_moved(cx);
     }
 
-    /// Move failed and was rolled back.
+    /// Move failed and was rolled back: the sessions that ran start again, at the old paths.
     pub(crate) fn abort_move(&mut self, cx: &mut Context<Self>) {
         self.moving = None;
-        self.moving_live.clear();
+        self.start_moved(cx);
+    }
+
+    fn start_moved(&mut self, cx: &mut Context<Self>) {
+        for id in std::mem::take(&mut self.moving_live) {
+            if let Some(project) = self.project(&id).cloned() {
+                self.resume(&project, cx);
+            }
+        }
         self.refresh(cx);
         cx.notify();
     }
@@ -1122,17 +1138,12 @@ impl Workspace {
             window.push_notification(t("models.need_key"), cx);
             return;
         }
-        let flag = match crate::models::session_flag(&crate::sync::Paths::real(), to) {
-            Ok(flag) => flag,
-            Err(_) => {
-                window.push_notification(t("models.need_key"), cx);
-                return;
-            }
-        };
-        let agent = project.session().and_then(|session| self.agent(session)).cloned();
-        let job = agent.as_ref().filter(|agent| agent.is_background()).and_then(|agent| agent.id.clone());
-        let running = agent.as_ref().is_some_and(|agent| agent.is_background() && agent.is_running()) && !self.is_paused(&project);
-        let working = running && agent.as_ref().is_some_and(|agent| matches!(agent.activity(), Activity::Working | Activity::Waiting));
+        if crate::models::session_flag(&crate::sync::Paths::real(), to).is_err() {
+            window.push_notification(t("models.need_key"), cx);
+            return;
+        }
+        let running = self.runs_here(id) && !self.is_paused(&project);
+        let working = running && matches!(self.activity(&project), Some(Activity::Working | Activity::Waiting));
         let name = crate::switch::provider_name(to);
         if working && !confirmed {
             let workspace = cx.entity().downgrade();
@@ -1157,38 +1168,19 @@ impl Workspace {
         self.store.set_provider(id, crate::models::provider_key(to));
         self.reload();
         let title = project.name().to_string();
-        match job {
-            Some(short) if running => {
-                if !self.starting.insert(id.to_string()) {
-                    return;
-                }
-                self.terminal.update(cx, |terminal, cx| terminal.close(id, cx));
-                self.errors.remove(id);
-                let (id, pid) = (id.to_string(), agent.and_then(|agent| agent.pid));
-                cx.spawn_in(window, async move |this, cx| {
-                    let result = cx.background_spawn(async move { sessions::switch_settings(&short, pid, &flag) }).await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        let id = this.live_key(&id);
-                        this.starting.remove(&id);
-                        match result {
-                            Ok(()) => window.push_notification(tr!("models.project_done", name = title, to = name), cx),
-                            Err(StartError::NotTrusted) => window.push_notification(t("workspace.claude_code_doesn_t_trust"), cx),
-                            Err(StartError::Failed(message)) => {
-                                this.errors.insert(id.clone(), (Failure::Resume, message));
-                            }
-                        }
-                        this.sync_terminal(cx);
-                        this.refresh(cx);
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
-            Some(short) => {
-                cx.background_spawn(async move { sessions::set_settings_flag(&short, &flag) }).detach();
-                window.push_notification(tr!("models.project_later", name = title, to = name), cx);
-            }
-            None => window.push_notification(tr!("models.project_later", name = title, to = name), cx),
+        if running {
+            let task = self.relaunch(id, cx);
+            cx.spawn_in(window, async move |this, cx| {
+                let started = task.await;
+                let _ = this.update_in(cx, |_, window, cx| {
+                    if started {
+                        window.push_notification(tr!("models.project_done", name = title, to = name), cx);
+                    }
+                });
+            })
+            .detach();
+        } else {
+            window.push_notification(tr!("models.project_later", name = title, to = name), cx);
         }
         cx.notify();
     }
@@ -1203,77 +1195,52 @@ impl Workspace {
             return;
         }
         let paths = crate::sync::Paths::real();
-        let flag = match crate::switch::prepare(&paths, to) {
-            Ok(flag) => flag,
+        match crate::switch::prepare(&paths, to) {
+            Ok(_) => {}
             Err(reason) => {
                 window.push_notification(tr!("models.write_failed", reason = reason), cx);
                 return;
             }
         };
         let targets = self.model_targets();
-        self.models_everywhere(to, &flag, &targets);
+        self.models_everywhere(to);
         self.refresh_models();
         if targets.is_empty() {
             window.push_notification(tr!("models.done", to = crate::switch::provider_name(to)), cx);
         } else {
-            crate::switch::start(cx.entity().downgrade(), to, flag, targets, window, cx);
+            crate::switch::start(cx.entity().downgrade(), to, targets, window, cx);
         }
         cx.notify();
     }
 
-    /// Every project's choice becomes `to`; the stopped sessions are told to come back on it.
-    fn models_everywhere(&mut self, to: crate::models::Provider, flag: &str, running: &[crate::switch::Target]) {
+    /// Every project's choice becomes `to`: a stopped session comes back on it when it is continued (the flags are
+    /// built at every start).
+    fn models_everywhere(&mut self, to: crate::models::Provider) {
         self.store.set_providers(crate::models::provider_key(to), true);
-        for project in &self.projects {
-            let Some(agent) = project.session().and_then(|session| self.agent(session)) else {
-                continue;
-            };
-            if let Some(short) = agent.id.clone().filter(|_| agent.is_background())
-                && !running.iter().any(|target| target.short == short)
-            {
-                sessions::set_settings_flag(&short, flag);
-            }
-        }
         self.reload();
     }
 
-    /// The running background sessions of Pult's projects: what a switch of models restarts.
+    /// The sessions running in Pult: what a switch of models restarts.
     fn model_targets(&self) -> Vec<crate::switch::Target> {
         self.projects
             .iter()
-            .filter_map(|project| {
-                let agent = self.agent(project.session()?)?;
-                let short = agent.id.clone().filter(|_| agent.is_background() && agent.is_running())?;
-                Some(crate::switch::Target {
-                    id: project.id().to_string(),
-                    name: project.name().to_string(),
-                    short,
-                    pid: agent.pid,
-                    working: agent.activity() != Activity::Ready,
-                })
+            .filter(|project| self.can_restart(project))
+            .map(|project| crate::switch::Target {
+                id: project.id().to_string(),
+                name: project.name().to_string(),
+                working: self.activity(project) != Some(Activity::Ready),
             })
             .collect()
     }
 
-    /// The switch is about to restart these projects' sessions: their terminals attach to processes that are
-    /// about to end, and the placeholder "starting" shows meanwhile.
-    pub(crate) fn models_restarting(&mut self, ids: &[String], cx: &mut Context<Self>) {
-        for id in ids {
-            self.terminal.update(cx, |terminal, cx| terminal.close(id, cx));
-            self.paused.remove(id);
-            self.starting.insert(id.clone());
-        }
-        self.sync_terminal(cx);
-        cx.notify();
+    /// Restart the given projects' sessions (a switch of models): each resolves to whether it was started again.
+    pub(crate) fn relaunch_all(&mut self, ids: &[String], cx: &mut Context<Self>) -> Vec<gpui_kit::Task<bool>> {
+        ids.iter().map(|id| self.relaunch(id, cx)).collect()
     }
 
-    /// The switch is over (or failed): the terminals attach again once the sessions are seen running.
-    pub(crate) fn models_switched(&mut self, ids: &[String], cx: &mut Context<Self>) {
-        for id in ids {
-            self.starting.remove(id);
-        }
+    /// The switch of models is over: the chip shows the new choice.
+    pub(crate) fn models_switched(&mut self, cx: &mut Context<Self>) {
         self.refresh_models();
-        self.refresh(cx);
         cx.notify();
     }
 
@@ -1301,21 +1268,7 @@ impl Workspace {
     }
 
     fn show(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        // Attaching to a background session is a separate claude process. When leaving the project we close
-        // it: the session lives on, and Claude Code can unload an idle one from memory.
-        if let Some(previous) = self.selected.clone()
-            && Some(&previous) != id.as_ref()
-            && !self.pending_bind.contains_key(&previous)
-        {
-            let attached = self
-                .project(&previous)
-                .and_then(Project::session)
-                .and_then(|session| self.agent(session))
-                .is_some_and(Agent::is_background);
-            if attached {
-                self.terminal.update(cx, |terminal, cx| terminal.close(&previous, cx));
-            }
-        }
+        // Leaving a project leaves its session running in its terminal: every project's session lives in Pult.
         self.selected = id;
         if let Some(selected) = self.selected.clone() {
             self.store.set_last_selected(&selected);
@@ -1343,15 +1296,15 @@ impl Workspace {
 
     /// Bring the current project's terminal in line with its session.
     fn sync_terminal(&mut self, cx: &mut Context<Self>) {
-        // Opened a project whose session came from another computer: Claude Code here doesn't know it,
-        // but the conversation is already here — start it right away, as if it ran here. One paused
-        // in this Pult is left alone.
+        // Opened a project whose session last ran on another computer: the conversation is already here — start it
+        // right away, as if it ran here. One paused in this Pult is left alone.
         if let Some(project) = self.current().cloned()
             && let Some(session) = project.session()
             && self.agents_loaded
             && project.exists()
             && !self.is_moving(&project)
             && self.agent(session).is_none()
+            && self.last_ran_elsewhere(session)
             && !self.paused.contains(project.id())
             && !self.starting.contains(project.id())
             && !self.resumed.contains(project.id())
@@ -1366,116 +1319,60 @@ impl Workspace {
             self.resume(&project, cx);
             return;
         }
-        // A session Claude Code here knows, coming back from another computer with newer code: lay it down before
-        // `attach` starts the session.
-        if let Some(project) = self.current().cloned()
-            && let Some(session) = project.session()
-            && self.agents_loaded
-            && project.exists()
-            && !self.is_moving(&project)
-            && !self.is_paused(&project)
-            && !self.terminal.read(cx).is_open(project.id())
-            && !self.restoring.contains_key(project.id())
-            && !self.code_stuck.contains_key(project.id())
-            && !self.handoff.contains_key(project.id())
-            && self.elsewhere(&project).is_none()
-            && self.agent(session).is_some_and(|agent| agent.is_background() && !agent.is_running())
-            && let Some(manifest) = crate::code::pending(&crate::sync::Paths::real(), session)
-        {
-            self.restore_code(&project, manifest, cx);
-            return;
-        }
+        // Show the project's terminal when its session (or a `claude` the person ran there) is in it; otherwise the
+        // placeholder says why not.
         let target = self.current().cloned().and_then(|project| {
             if !project.exists() || self.is_moving(&project) {
                 return None;
             }
-            // The session runs on another computer or is being moved here — don't attach: `attach`
-            // would start it a second time.
-            // Being restarted (a switch of models, a restart without prompts): `attach` would start the session
-            // that is being stopped and race with the restart.
-            if self.handoff.contains_key(project.id())
-                || self.restoring.contains_key(project.id())
-                || self.code_stuck.contains_key(project.id())
-                || self.starting.contains(project.id())
-                || self.elsewhere(&project).is_some()
-            {
-                return None;
-            }
             let id = project.id().to_string();
-            if self.pending_bind.contains_key(&id) {
-                return Some((id, None));
-            }
-            let agent = self.agent(project.session()?)?.clone();
-            // Claude Code keeps a background session itself, even unloaded from memory: `attach` starts it.
-            if agent.is_background() && !self.is_paused(&project) {
-                let short = agent.id.clone()?;
-                return Some((id, Some((project.path().to_path_buf(), short))));
-            }
-            if !agent.is_running() {
-                return None;
-            }
-            // Open in a window: show it only if that is our own terminal's process.
-            let ours = self.terminal.read(cx).pid(&id) == agent.pid;
-            ours.then_some((id, None))
+            self.terminal.read(cx).is_open(&id).then_some(id)
         });
-        self.terminal.update(cx, |terminal, cx| match target {
-            Some((id, Some((cwd, short)))) => {
-                terminal.open(&id, cwd, sessions::shell_args(&["attach", &short]), cx);
-                terminal.show(Some(&id), cx);
-            }
-            Some((id, None)) => terminal.show(Some(&id), cx),
-            None => terminal.show(None, cx),
-        });
+        self.terminal.update(cx, |terminal, cx| terminal.show(target.as_deref(), cx));
     }
 
-    /// The live registry was read (every second between full polls): what the running sessions say about
-    /// themselves goes over the list, and a process that came or went asks for a new list sooner.
+    /// The live registry was read (every second between full polls): the running sessions and what they do.
     fn on_live(&mut self, live: HashMap<u32, sessions::Live>, cx: &mut Context<Self>) {
-        self.live = live;
-        let listed: HashSet<u32> = self.agents.iter().filter_map(|agent| agent.pid).collect();
-        let new_process = self.live.keys().any(|pid| !listed.contains(pid) && !self.unlisted.contains(pid));
-        let gone = self.agents.iter().filter_map(|agent| agent.pid).any(|pid| !sessions::alive(pid));
-        if new_process || gone {
-            self.want_full = true;
-        }
-        if self.overlay_live() {
+        if self.take_live(live) {
             self.enforce_names(cx);
             cx.notify();
         }
-        self.restart_freed(cx);
+        self.after_live(cx);
     }
 
-    /// Lay the registry over the list. A pid whose start time isn't the one the list was read with is another
-    /// process: it is skipped and a new list is asked for. Returns whether anything shown changed.
-    fn overlay_live(&mut self) -> bool {
-        let mut changed = false;
-        let mut switched: Vec<(String, String)> = Vec::new();
-        let mut renewed = false;
-        for agent in &mut self.agents {
-            let Some(pid) = agent.pid else { continue };
-            let Some(live) = self.live.get(&pid) else { continue };
-            match self.proc_starts.get(&pid) {
-                Some(start) if *start == live.proc_start => {}
-                _ => {
-                    renewed = true;
-                    continue;
-                }
-            }
-            // `/clear`, `/resume` of another session and `/branch` move a running process to another session.
-            if live.session_id != agent.session_id {
-                switched.push((agent.session_id.clone(), live.session_id.clone()));
-                agent.session_id = live.session_id.clone();
-                changed = true;
-            }
-            changed |= agent.apply_live(live);
-        }
-        if renewed {
-            self.want_full = true;
-        }
+    /// Rebuild the running sessions from the registry. A process that went on in another session (`/clear`,
+    /// `/resume`, `/branch`) takes its project along. Returns whether anything shown changed.
+    fn take_live(&mut self, live: HashMap<u32, sessions::Live>) -> bool {
+        let agents = sessions::agents_from_live(&live);
+        let switched: Vec<(String, String)> = agents
+            .iter()
+            .filter_map(|agent| {
+                let old = self.agents.iter().find(|old| old.pid == agent.pid)?;
+                (old.session_id != agent.session_id).then(|| (old.session_id.clone(), agent.session_id.clone()))
+            })
+            .collect();
+        // What is shown of each running session: its process, conversation, status and name.
+        let key = |agents: &[Agent]| -> Vec<String> {
+            agents
+                .iter()
+                .map(|agent| format!("{:?}|{}|{:?}|{:?}|{:?}", agent.pid, agent.session_id, agent.status, agent.waiting_for, agent.name))
+                .collect()
+        };
+        let mut changed = key(&agents) != key(&self.agents);
+        self.agents = agents;
+        self.live = live;
         for (old, new) in switched {
             changed |= self.follow_switch(&old, &new);
         }
         changed
+    }
+
+    /// Every second, after the registry was read: `run.json`, queued starts, cut-off turns, waiting restarts.
+    fn after_live(&mut self, cx: &mut Context<Self>) {
+        self.start_queued(cx);
+        self.continue_turns(cx);
+        self.restart_freed(cx);
+        self.record_runs();
     }
 
     /// The process of a project's pinned session went on in another session (`/clear`, `/branch`, `/resume`
@@ -1498,36 +1395,14 @@ impl Workspace {
         true
     }
 
-    fn on_agents(&mut self, (agents, memory, missing, live): Polled, cx: &mut Context<Self>) {
+    fn on_agents(&mut self, (_, memory, missing, live): Polled, cx: &mut Context<Self>) {
         self.polling = false;
         self.refresh_models();
         self.last_full = Some(std::time::Instant::now());
-        // An empty list right after a non-empty one is believed only the third time: `--all` lists stopped
-        // sessions too, so all of them vanishing at once means an overloaded supervisor, not a fact.
-        let agents = agents.filter(|agents| {
-            let doubtful = agents.is_empty() && !self.agents.is_empty() && self.empty_polls < 2;
-            self.empty_polls = if agents.is_empty() { self.empty_polls.saturating_add(1) } else { 0 };
-            !doubtful
-        });
-        // Claude Code didn't answer this time: keep what it said last, instead of showing every session paused.
-        let Some(agents) = agents else {
-            self.log_pauses(None);
-            return;
-        };
-        let before: HashSet<String> =
-            self.projects.iter().filter(|project| self.is_paused(project)).map(|project| project.id().to_string()).collect();
-        self.agents = agents;
-        // The registry as it was when the list was read: the start times to tell processes apart by, and the
-        // processes the list doesn't know about (not worth another list).
-        self.proc_starts = live.iter().map(|(pid, live)| (*pid, live.proc_start.clone())).collect();
-        let listed: HashSet<u32> = self.agents.iter().filter_map(|agent| agent.pid).collect();
-        self.unlisted = live.keys().copied().filter(|pid| !listed.contains(pid)).collect();
-        self.live = live;
-        self.overlay_live();
-        self.log_pauses(Some(&before));
+        self.take_live(live);
         self.memory = memory;
         self.claude_missing = missing;
-        self.agents_loaded = true;
+        let first = !std::mem::replace(&mut self.agents_loaded, true);
         let paths = crate::sync::Paths::real();
         self.code_rows = self
             .projects
@@ -1566,6 +1441,8 @@ impl Workspace {
         }
         // A pinned session that exists neither in Claude Code nor as a conversation on disk (started and closed without
         // writing anything) is dropped: it can't be started, and Continue would hit "session not found".
+        // A session that was running when Pult stopped is started again under its id, conversation or not.
+        let ran = crate::runs::Runs::load(&crate::sync::Paths::real().app);
         let empty: Vec<(String, String)> = self
             .projects
             .iter()
@@ -1574,6 +1451,7 @@ impl Workspace {
             .filter_map(|project| {
                 let session = project.session()?;
                 (!self.bound_here.contains(session)
+                    && !ran.sessions.values().any(|run| run.session == session)
                     && self.agent(session).is_none()
                     && !sessions::has_transcript(project.path(), session))
                     .then(|| (project.id().to_string(), session.to_string()))
@@ -1616,8 +1494,12 @@ impl Workspace {
         for id in closed {
             self.pending_bind.remove(&id);
         }
+        if first {
+            self.begin_runs(cx);
+        }
         self.sync_terminal(cx);
         self.enforce_names(cx);
+        self.after_live(cx);
         cx.notify();
     }
 
@@ -1674,7 +1556,7 @@ impl Workspace {
             .filter_map(|project| {
                 let agent = self.agent(project.session()?)?;
                 let expected = project.session_name();
-                let ours = agent.is_background() || self.terminal.read(cx).pid(project.id()) == agent.pid;
+                let ours = self.is_ours(agent);
                 let due = self
                     .renamed
                     .get(project.id())
@@ -1713,7 +1595,7 @@ impl Workspace {
         .detach();
     }
 
-    /// Start the pinned session in the background from where it left off.
+    /// Start the pinned session in the project terminal from where it left off.
     fn resume(&mut self, project: &Project, cx: &mut Context<Self>) {
         let Some(session) = project.session().map(str::to_string) else {
             return;
@@ -1731,124 +1613,379 @@ impl Workspace {
             self.restore_code(project, manifest, cx);
             return;
         }
-        self.paused.remove(&id);
-        self.resumed.insert(id.clone());
-        // The Claude Code supervisor has the session (even unloaded) — attach, `attach` will start it.
-        // `--resume --bg` would create a copy with a new id in that case.
-        if self.agent(&session).is_some_and(Agent::is_background) {
-            self.errors.remove(&id);
+        // Already running in Pult: just show it.
+        if self.runs_here(&id) {
+            self.paused.remove(&id);
+            self.resumed.insert(id);
             self.sync_terminal(cx);
             cx.notify();
             return;
         }
-        if !self.starting.insert(id.clone()) {
+        // Open in a terminal that isn't Pult's: a second process on one conversation would interleave both.
+        if self.agent(&session).is_some_and(Agent::is_running) {
             return;
         }
-        self.errors.remove(&id);
-        let flag = match self.models_flag(project) {
-            Ok(flag) => flag,
-            Err(message) => {
-                self.starting.remove(&id);
-                self.errors.insert(id, (Failure::Resume, message));
-                cx.notify();
-                return;
-            }
-        };
-        let cwd = project.path().to_path_buf();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn({
-                    let (cwd, session) = (cwd.clone(), session.clone());
-                    async move { sessions::resume(&cwd, &session, &flag) }
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                let id = this.live_key(&id);
-                this.starting.remove(&id);
-                match result {
-                    Ok(None) => {}
-                    // Claude Code started a copy of the conversation under a new id: pin it, so the next Continue
-                    // doesn't make another one.
-                    Ok(Some(copy)) => {
-                        this.store.bind(&id, &copy);
-                        this.reload();
-                    }
-                    // The folder isn't trusted yet: Claude Code will ask itself — run it right in the terminal.
-                    Err(StartError::NotTrusted) => this.run_in_terminal(&id, cwd, &["--resume", &session, sessions::SKIP_PERMISSIONS], cx),
-                    Err(StartError::Failed(message)) => {
-                        this.errors.insert(id.clone(), (Failure::Resume, message));
-                    }
-                }
-                this.refresh(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        // A new session that never got a message has no transcript yet: it starts again under the same id.
+        let start = if sessions::has_transcript(project.path(), &session) { sessions::Start::Resume } else { sessions::Start::New };
+        self.launch(&id, start, &session, Failure::Resume, cx);
     }
 
-    /// Claude Code right in the project terminal; its session id gets pinned once it appears.
-    fn run_in_terminal(&mut self, id: &str, cwd: PathBuf, args: &[&str], cx: &mut Context<Self>) {
-        let args = sessions::shell_args(args);
-        let pid = self.terminal.update(cx, |terminal, cx| {
-            terminal.close(id, cx);
-            terminal.open(id, cwd, args, cx);
-            terminal.pid(id)
-        });
-        if let Some(pid) = pid {
-            self.pending_bind.insert(id.to_string(), pid);
-        }
-        self.sync_terminal(cx);
-    }
-
-    fn new_session(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Start `claude` for the project's session in its terminal (`sessions::launch_args`): the name, the models and
+    /// "no permission prompts" are Pult's of this moment. The login environment is read off the main thread.
+    fn launch(&mut self, id: &str, start: sessions::Start, session: &str, failure: Failure, cx: &mut Context<Self>) {
         let Some(project) = self.project(id).cloned() else {
             return;
         };
         let flag = match self.models_flag(&project) {
             Ok(flag) => flag,
             Err(message) => {
-                window.push_notification(message, cx);
+                self.errors.insert(id.to_string(), (failure, message));
+                cx.notify();
                 return;
             }
         };
         if !self.starting.insert(id.to_string()) {
             return;
         }
-        self.switching.remove(id);
         self.errors.remove(id);
+        self.ended.remove(id);
         self.dropped.remove(id);
-        self.terminal.update(cx, |terminal, cx| terminal.close(id, cx));
-        let old = project.session().map(str::to_string);
-        let (id, cwd, name) = (id.to_string(), project.path().to_path_buf(), project.session_name());
-        cx.spawn_in(window, async move |this, cx| {
-            let result = cx
-                .background_spawn({
-                    let (cwd, name) = (cwd.clone(), name.clone());
-                    async move { sessions::start_new(&cwd, &name, &flag) }
+        self.paused.remove(id);
+        self.resumed.insert(id.to_string());
+        let args = sessions::launch_args(start, session, &project.session_name(), &flag);
+        let (id, folder, session) = (id.to_string(), project.path().to_path_buf(), session.to_string());
+        cx.spawn(async move |this, cx| {
+            // A session that went on in a worktree of the project (`.claude/worktrees/<task>`, Pult 0.2 and older)
+            // starts there: Claude Code looks for the conversation in the folder it starts in.
+            let (cwd, launch) = cx
+                .background_spawn(async move {
+                    let cwd = match start {
+                        sessions::Start::Resume => sessions::transcript_path(&folder, &session)
+                            .and_then(|transcript| crate::code::last_cwd(&transcript))
+                            .filter(|cwd| cwd.starts_with(&folder)),
+                        sessions::Start::New => None,
+                    };
+                    (cwd.unwrap_or(folder), sessions::launch(args))
                 })
                 .await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update(cx, |this, cx| {
                 let id = this.live_key(&id);
-                this.starting.remove(&id);
-                match result {
-                    Ok(session) => {
-                        this.store.bind(&id, &session);
-                        this.bound_here.insert(session.clone());
-                        this.reload();
-                        this.notify_bound(&id, old, window, cx);
+                // Paused or removed meanwhile.
+                if !this.starting.remove(&id) || this.project(&id).is_none() {
+                    cx.notify();
+                    return;
+                }
+                match this.terminal.update(cx, |terminal, cx| terminal.run(&id, cwd, launch, cx)) {
+                    Some(pid) => {
+                        this.procs.insert(id.clone(), pid);
                     }
-                    Err(StartError::NotTrusted) => this.run_in_terminal(&id, cwd, &["-n", &name, sessions::SKIP_PERMISSIONS], cx),
-                    Err(StartError::Failed(message)) => {
-                        this.errors.insert(id.clone(), (Failure::New, message));
+                    None => {
+                        this.errors.insert(id.clone(), (failure, t("workspace.terminal_couldn_t_start").to_string()));
                     }
                 }
-                this.refresh(cx);
+                this.sync_terminal(cx);
+                this.record_runs();
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
+    }
+
+    /// Close the project's terminal: its `claude` gets SIGHUP, finishes writing the transcript and exits. Returns its
+    /// pid, to wait for.
+    fn stop_process(&mut self, id: &str, cx: &mut Context<Self>) -> Option<u32> {
+        let pid = self.procs.remove(id);
+        self.starting.remove(id);
+        self.continue_turn.remove(id);
+        self.terminal.update(cx, |terminal, cx| terminal.close(id, cx));
+        pid
+    }
+
+    /// Start the project's session again: close it, wait for its process to exit, start it from where it left off
+    /// with the flags of this moment (other models, a new plugin). Resolves to whether it was started again.
+    fn relaunch(&mut self, id: &str, cx: &mut Context<Self>) -> gpui_kit::Task<bool> {
+        let pid = self.stop_process(id, cx);
+        // The spinner while the old process exits.
+        self.starting.insert(id.to_string());
+        self.errors.remove(id);
+        let id = id.to_string();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            if let Some(pid) = pid {
+                cx.background_spawn(async move { wait_exit(pid, EXIT_WAIT) }).await;
+            }
+            this.update(cx, |this, cx| {
+                let id = this.live_key(&id);
+                // Paused meanwhile.
+                if !this.starting.remove(&id) {
+                    return false;
+                }
+                let Some(project) = this.project(&id).cloned() else {
+                    return false;
+                };
+                this.resume(&project, cx);
+                this.starting.contains(&id) || this.runs_here(&id)
+            })
+            .unwrap_or(false)
+        })
+    }
+
+    /// A project terminal's process ended by itself — `/exit`, a crash, a kill. Pult's own closing doesn't come
+    /// here (the terminal is gone before the process ends).
+    fn on_exit(&mut self, event: &ProcessExited, cx: &mut Context<Self>) {
+        let id = event.id.clone();
+        if event.pid.is_none() || self.procs.get(&id) != event.pid.as_ref() {
+            return;
+        }
+        self.procs.remove(&id);
+        self.continue_turn.remove(&id);
+        if self.quitting {
+            return;
+        }
+        self.ended.insert(id.clone(), event.last_line.clone());
+        self.terminal.update(cx, |terminal, cx| terminal.close(&id, cx));
+        self.record_runs();
+        self.sync_terminal(cx);
+        cx.notify();
+    }
+
+    /// Keep `run.json` in line with what runs (`runs.rs`): rewritten whenever a session starts or stops and
+    /// whenever a turn begins or ends, so it holds after a crash too. Not while quitting: Pult's own closing of
+    /// the terminals is not "the sessions stopped".
+    fn record_runs(&mut self) {
+        if !self.runs_loaded || self.quitting {
+            return;
+        }
+        let mut runs = crate::runs::Runs { sessions: Default::default(), moved_in: self.runs.moved_in };
+        for project in &self.projects {
+            let Some(session) = project.session() else {
+                continue;
+            };
+            let id = project.id();
+            let busy = match self.to_start.iter().find(|(queued, _)| queued == id) {
+                Some((_, busy)) => *busy,
+                None if self.runs_here(id) || self.starting.contains(id) => {
+                    self.continue_turn.contains_key(id)
+                        || self.agent(session).filter(|agent| self.is_ours(agent)).map(Agent::activity) == Some(Activity::Working)
+                }
+                None => continue,
+            };
+            runs.sessions.insert(id.to_string(), crate::runs::Run { session: session.to_string(), busy });
+        }
+        if runs != self.runs {
+            runs.save(&crate::sync::Paths::real().app);
+            self.runs = runs;
+        }
+    }
+
+    /// The first poll of this run: Pult 0.2's background sessions move into Pult's terminals (once), then what was
+    /// running when Pult last stopped is queued to start again.
+    fn begin_runs(&mut self, cx: &mut Context<Self>) {
+        let app = crate::sync::Paths::real().app;
+        if crate::runs::Runs::load(&app).moved_in {
+            self.queue_runs();
+            return;
+        }
+        let pinned: Vec<(String, String)> =
+            self.projects.iter().filter_map(|project| Some((project.id().to_string(), project.session()?.to_string()))).collect();
+        self.moving_in = true;
+        cx.spawn(async move |this, cx| {
+            let moved = cx.background_spawn(async move { sessions::move_in(&pinned) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let mut runs = crate::runs::Runs::load(&app);
+                for moved in &moved {
+                    runs.sessions.insert(moved.id.clone(), crate::runs::Run { session: moved.session.clone(), busy: moved.busy });
+                }
+                runs.moved_in = true;
+                runs.save(&app);
+                this.moving_in = false;
+                this.queue_runs();
+                if !moved.is_empty() {
+                    this.notices.push(Notification::info(crate::i18n::count(moved.len() as u64, "workspace.moved_in_sessions")));
+                }
+                this.after_live(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Sessions run in Pult's terminals right now (closing the window would stop them).
+    pub(crate) fn has_sessions(&self) -> bool {
+        self.procs.values().any(|pid| sessions::alive(*pid))
+    }
+
+    /// The sessions answering right now (a turn going on, or a question waiting for the person): quitting cuts them
+    /// off, so it asks first (`exit.rs`).
+    pub(crate) fn busy_sessions(&self) -> Vec<crate::exit::Busy> {
+        self.projects
+            .iter()
+            .filter(|project| self.runs_here(project.id()))
+            .filter_map(|project| match self.activity(project) {
+                Some(Activity::Working) => Some(crate::exit::Busy { title: project.title(), waiting: false }),
+                Some(Activity::Waiting) => Some(crate::exit::Busy { title: project.title(), waiting: true }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Before quitting or updating: `run.json` says what runs (and which turns are cut off), the sessions are closed
+    /// (SIGHUP: Claude Code finishes the transcript, its `SessionEnd` hooks send it) and marked released for the
+    /// other computers. Resolves once they have exited (at most a few seconds).
+    pub(crate) fn shutdown(&mut self, cx: &mut Context<Self>) -> gpui_kit::Task<()> {
+        self.record_runs();
+        self.quitting = true;
+        // Each running session: its project, process, and folder with conversation (for the release marks).
+        type Closing = (String, u32, Option<(PathBuf, String)>);
+        let closing: Vec<Closing> = self
+            .procs
+            .iter()
+            .map(|(id, pid)| {
+                let session = self.project(id).and_then(|project| Some((project.path().to_path_buf(), project.session()?.to_string())));
+                (id.clone(), *pid, session)
+            })
+            .collect();
+        for (id, _, _) in &closing {
+            self.stop_process(id, cx);
+        }
+        cx.spawn(async move |this, cx| {
+            let pids: Vec<u32> = closing.iter().map(|(_, pid, _)| *pid).collect();
+            cx.background_spawn(async move {
+                for pid in pids {
+                    wait_exit(pid, Duration::from_secs(5));
+                }
+            })
+            .await;
+            let _ = this.update(cx, |this, _| {
+                let now = crate::presence::unix_now();
+                for (_, _, session) in closing {
+                    let Some((path, session)) = session else { continue };
+                    let len = sessions::transcript_len(&path, &session);
+                    this.presence.active.remove(&session);
+                    this.presence.released.insert(session, crate::presence::Released { at: now, len, code: false });
+                }
+                this.presence.save();
+            });
+        })
+    }
+
+    /// At launch: the sessions that were running when Pult last stopped are queued to start again.
+    fn queue_runs(&mut self) {
+        self.runs = crate::runs::Runs::load(&crate::sync::Paths::real().app);
+        let list = {
+            let candidates: Vec<crate::runs::Candidate> = self
+                .projects
+                .iter()
+                .map(|project| crate::runs::Candidate {
+                    id: project.id(),
+                    session: project.session(),
+                    startable: project.exists() && !self.is_moving(project) && self.elsewhere(project).is_none(),
+                })
+                .collect();
+            self.runs.to_start(&candidates, self.selected.as_deref())
+        };
+        self.to_start = list.into();
+        self.runs_loaded = true;
+    }
+
+    /// Start the queued sessions, `STARTS_AT_ONCE` at a time: a session counts as starting until Claude Code has
+    /// written about itself in the registry.
+    fn start_queued(&mut self, cx: &mut Context<Self>) {
+        if !self.runs_loaded || self.quitting {
+            return;
+        }
+        loop {
+            let waiting = self.starting.len()
+                + self.procs.values().filter(|pid| !self.agents.iter().any(|agent| agent.pid == Some(**pid))).count();
+            if waiting >= STARTS_AT_ONCE {
+                break;
+            }
+            let Some((id, busy)) = self.to_start.pop_front() else {
+                break;
+            };
+            let Some(project) = self.project(&id).cloned() else {
+                continue;
+            };
+            if !project.exists() || self.elsewhere(&project).is_some() || self.paused.contains(&id) {
+                continue;
+            }
+            if busy {
+                self.continue_turn.insert(id.clone(), std::time::Instant::now());
+            }
+            self.resume(&project, cx);
+        }
+    }
+
+    /// A turn cut off when Pult stopped is continued once its session is ready again (only into an empty input
+    /// line). A turn the person starts meanwhile, a pause, or five minutes without becoming ready drop it.
+    fn continue_turns(&mut self, cx: &mut Context<Self>) {
+        if self.continue_turn.is_empty() {
+            return;
+        }
+        let mut done = Vec::new();
+        let mut sent = Vec::new();
+        for (id, since) in &self.continue_turn {
+            let Some(project) = self.project(id) else {
+                done.push(id.clone());
+                continue;
+            };
+            let listed = project.session().and_then(|session| self.agent(session)).is_some_and(|agent| self.is_ours(agent));
+            match self.activity(project) {
+                _ if since.elapsed() > Duration::from_secs(300) || !(self.runs_here(id) || self.starting.contains(id)) => {
+                    done.push(id.clone())
+                }
+                Some(Activity::Working) if listed => done.push(id.clone()),
+                Some(Activity::Ready) if listed && since.elapsed() >= Duration::from_secs(2) => {
+                    let text = t("workspace.continue_cut_off_turn");
+                    if self.terminal.update(cx, |terminal, _| terminal.type_text(id, text)) {
+                        sent.push((id.clone(), project.title()));
+                        done.push(id.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        for id in &done {
+            self.continue_turn.remove(id);
+        }
+        for (id, title) in sent {
+            self.notices.push(Notification::info(tr!("workspace.turn_continued", name = title)));
+            // Enter a moment later, on its own: Claude Code takes it as "send", not as a line of the pasted text.
+            let terminal = self.terminal.clone();
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                terminal.update(cx, |terminal, _| terminal.write_raw(&id, b"\r".to_vec()));
+            })
+            .detach();
+            cx.notify();
+        }
+    }
+
+    /// A new conversation for the project, under an id Pult chooses: pinned at once, started in its terminal.
+    fn new_session(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project(id).cloned() else {
+            return;
+        };
+        if let Err(message) = self.models_flag(&project) {
+            window.push_notification(message, cx);
+            return;
+        }
+        let session = match sessions::new_session_id() {
+            Ok(session) => session,
+            Err(error) => {
+                window.push_notification(Notification::error(error.to_string()), cx);
+                return;
+            }
+        };
+        self.switching.remove(id);
+        self.stop_process(id, cx);
+        let old = project.session().map(str::to_string);
+        self.store.bind(id, &session);
+        self.bound_here.insert(session.clone());
+        self.reload();
+        self.notify_bound(id, old, window, cx);
+        self.launch(id, sessions::Start::New, &session, Failure::New, cx);
     }
 
     /// Pin the session selected in the list.
@@ -1868,7 +2005,7 @@ impl Workspace {
         }
         let old = self.project(id).and_then(Project::session).map(str::to_string);
         self.switching.remove(id);
-        self.terminal.update(cx, |terminal, cx| terminal.close(id, cx));
+        self.stop_process(id, cx);
         self.store.bind(id, &session);
         self.bound_here.insert(session.clone());
         self.reload();
@@ -1943,13 +2080,11 @@ impl Workspace {
         let Some(project) = self.project(id).cloned() else {
             return;
         };
-        let Some(agent) = project.session().and_then(|session| self.agent(session)).cloned() else {
-            return;
-        };
-        if self.is_paused(&project) {
+        let open = self.terminal.read(cx).is_open(id) || self.starting.contains(id) || self.to_start.iter().any(|(queued, _)| queued == id);
+        if !open {
             return;
         }
-        if agent.activity() == Activity::Working && !confirmed {
+        if self.activity(&project) == Some(Activity::Working) && self.runs_here(id) && !confirmed {
             let workspace = cx.entity().downgrade();
             let id = id.to_string();
             let title = tr!("workspace.stop_claude_in_name", name = project.name());
@@ -1969,21 +2104,20 @@ impl Workspace {
             });
             return;
         }
-        self.terminal.update(cx, |terminal, cx| terminal.close(id, cx));
+        self.stop_process(id, cx);
         self.pending_bind.remove(id);
+        self.to_start.retain(|(queued, _)| queued != id);
         self.paused.insert(id.to_string());
         self.resumed.remove(id);
-        if let Some(short) = agent.id.clone().filter(|_| agent.is_background()) {
-            cx.background_spawn(async move { sessions::stop(&short) }).detach();
-        }
+        self.ended.remove(id);
+        self.record_runs();
         self.sync_terminal(cx);
         window.push_notification(tr!("workspace.name_is_paused_conversation_is", name = project.name()), cx);
-        self.refresh(cx);
         cx.notify();
     }
 
-    /// Whether the project's session can be restarted: a background session that runs or idles here, and nothing
-    /// else is being done to it (starting, handing over, moving to another computer).
+    /// Whether the project's session can be restarted: it runs in Pult, and nothing else is being done to it
+    /// (starting, handing over, moving to another computer).
     fn can_restart(&self, project: &Project) -> bool {
         if self.elsewhere(project).is_some() || self.is_paused(project) {
             return false;
@@ -1991,10 +2125,7 @@ impl Workspace {
         if self.starting.contains(project.id()) || self.handoff.contains_key(project.id()) {
             return false;
         }
-        project
-            .session()
-            .and_then(|session| self.agent(session))
-            .is_some_and(|agent| agent.is_background() && agent.id.is_some() && agent.activity() != Activity::Stopped)
+        self.runs_here(project.id())
     }
 
     /// A language server was installed or removed (Settings → Languages): the running sessions of Pult's projects
@@ -2041,44 +2172,11 @@ impl Workspace {
         }
     }
 
-    /// `restart_session` without the question and the full-window error: the person didn't ask for this restart,
-    /// so a failure is a notification, not a placeholder that invites a copy-making retry. Only a session with a
-    /// live process is touched, and the project stays guarded (`starting`) until `claude agents` shows it back,
-    /// so the open-project auto-resume can't slip a `--resume --bg` copy in between.
+    /// `restart_session` without the question and the notification: the person didn't ask for this restart.
     fn restart_quietly(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(project) = self.project(id).cloned() else {
-            return;
-        };
-        let Some(agent) = project.session().and_then(|session| self.agent(session)).cloned() else {
-            return;
-        };
-        let (Some(short), Some(session)) = (agent.id.clone(), project.session().map(str::to_string)) else {
-            return;
-        };
-        if !agent.is_running() {
-            return;
+        if self.project(id).is_some_and(|project| self.can_restart(project)) {
+            self.relaunch(id, cx).detach();
         }
-        if !self.starting.insert(id.to_string()) {
-            return;
-        }
-        self.terminal.update(cx, |terminal, cx| terminal.close(id, cx));
-        self.errors.remove(id);
-        let (id, pid) = (id.to_string(), agent.pid);
-        cx.spawn(async move |this, cx| {
-            // `restart_confirmed` waits until the session is listed running again, so clearing `starting` here
-            // can't race the open-project auto-resume. A respawn that truly failed leaves the session stopped —
-            // the project then shows the normal "paused, Continue" placeholder, not a full-window error.
-            let _ = cx.background_spawn(async move { sessions::restart_confirmed(&short, &session, pid) }).await;
-            let _ = this.update(cx, |this, cx| {
-                let id = this.live_key(&id);
-                this.starting.remove(&id);
-                this.sync_terminal(cx);
-                this.refresh(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
     fn restart_current(&mut self, _: &RestartSession, window: &mut Window, cx: &mut Context<Self>) {
@@ -2087,9 +2185,8 @@ impl Workspace {
         }
     }
 
-    /// Restart the project's session: `claude stop`, wait for the process, `claude respawn` — the same id, name,
-    /// flags and worktree; the conversation goes on. A turn that runs or waits for a decision is cut off, so it
-    /// asks first.
+    /// Restart the project's session: close it, wait for its process to exit, start it from where it left off —
+    /// the same id, name and conversation. A turn that runs or waits for a decision is cut off, so it asks first.
     fn restart_session(&mut self, id: &str, confirmed: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.project(id).cloned() else {
             return;
@@ -2097,13 +2194,7 @@ impl Workspace {
         if !self.can_restart(&project) {
             return;
         }
-        let Some(agent) = project.session().and_then(|session| self.agent(session)).cloned() else {
-            return;
-        };
-        let Some(short) = agent.id.clone() else {
-            return;
-        };
-        if matches!(agent.activity(), Activity::Working | Activity::Waiting) && !confirmed {
+        if matches!(self.activity(&project), Some(Activity::Working | Activity::Waiting)) && !confirmed {
             let workspace = cx.entity().downgrade();
             let id = id.to_string();
             let title = tr!("workspace.restart_name", name = project.name());
@@ -2123,93 +2214,17 @@ impl Workspace {
             });
             return;
         }
-        if !self.starting.insert(id.to_string()) {
-            return;
-        }
-        self.terminal.update(cx, |terminal, cx| terminal.close(id, cx));
-        self.errors.remove(id);
-        let (id, pid, name) = (id.to_string(), agent.pid, project.name().to_string());
+        let name = project.name().to_string();
+        let task = self.relaunch(id, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx.background_spawn(async move { sessions::restart(&short, pid) }).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let id = this.live_key(&id);
-                this.starting.remove(&id);
-                match result {
-                    Ok(()) => window.push_notification(tr!("workspace.name_restarted", name = name), cx),
-                    Err(StartError::NotTrusted) => window.push_notification(t("workspace.claude_code_doesn_t_trust"), cx),
-                    Err(StartError::Failed(message)) => {
-                        this.errors.insert(id.clone(), (Failure::Resume, message));
-                    }
+            let started = task.await;
+            let _ = this.update_in(cx, |_, window, cx| {
+                if started {
+                    window.push_notification(tr!("workspace.name_restarted", name = name), cx);
                 }
-                this.sync_terminal(cx);
-                this.refresh(cx);
-                cx.notify();
             });
         })
         .detach();
-        cx.notify();
-    }
-
-    /// Restart the project's session without permission prompts (a working one — after confirmation).
-    fn skip_permissions(&mut self, id: &str, confirmed: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project(id).cloned() else {
-            return;
-        };
-        let Some(agent) = project.session().and_then(|session| self.agent(session)).cloned() else {
-            return;
-        };
-        let Some(short) = agent.id.clone().filter(|_| agent.is_background()) else {
-            return;
-        };
-        if agent.activity() == Activity::Working && !confirmed {
-            let workspace = cx.entity().downgrade();
-            let id = id.to_string();
-            let title = tr!("workspace.restart_name_without_prompts", name = project.name());
-            window.open_alert_dialog(cx, move |alert, _, _| {
-                let (workspace, id) = (workspace.clone(), id.clone());
-                alert
-                    .title(SharedString::from(title.clone()))
-                    .description(t("workspace.claude_is_working_right_now_2"))
-                    .show_cancel(true)
-                    .cancel_text(t("common.cancel"))
-                    .ok_text(t("workspace.restart"))
-                    .ok_variant(ButtonVariant::Danger)
-                    .on_ok(move |_, window, cx| {
-                        let _ = workspace.update(cx, |this, cx| this.skip_permissions(&id, true, window, cx));
-                        true
-                    })
-            });
-            return;
-        }
-        if !self.starting.insert(id.to_string()) {
-            return;
-        }
-        self.terminal.update(cx, |terminal, cx| terminal.close(id, cx));
-        self.paused.remove(id);
-        let (id, pid) = (id.to_string(), agent.pid);
-        cx.spawn_in(window, async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { sessions::relaunch_skipping_permissions(&short, pid) })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let id = this.live_key(&id);
-                this.starting.remove(&id);
-                match result {
-                    Ok(()) => window.push_notification(t("workspace.session_restarted_without_permission_prompts"), cx),
-                    Err(StartError::NotTrusted) => window.push_notification(
-                        t("workspace.claude_code_doesn_t_trust"),
-                        cx,
-                    ),
-                    Err(StartError::Failed(message)) => {
-                        this.errors.insert(id.clone(), (Failure::Resume, message));
-                    }
-                }
-                this.refresh(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
     /// Label and availability of the pause command for a project (the … menu, context menu, Session).
@@ -2238,31 +2253,26 @@ impl Workspace {
 
     fn pause_others(&mut self, _: &PauseOthers, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.selected.clone();
-        let targets: Vec<(String, String)> = self
+        let targets: Vec<String> = self
             .projects
             .iter()
-            .filter(|project| Some(project.id()) != current.as_deref())
-            .filter_map(|project| {
-                let agent = self.agent(project.session()?)?;
-                let idle = matches!(agent.activity(), Activity::Ready | Activity::Waiting);
-                let short = agent.id.clone()?;
-                (agent.is_background() && idle).then(|| (project.id().to_string(), short))
-            })
+            .filter(|project| Some(project.id()) != current.as_deref() && self.runs_here(project.id()))
+            .filter(|project| matches!(self.activity(project), Some(Activity::Ready | Activity::Waiting)))
+            .map(|project| project.id().to_string())
             .collect();
-        for (id, short) in &targets {
+        for id in &targets {
+            self.stop_process(id, cx);
             self.paused.insert(id.clone());
             self.resumed.remove(id);
-            self.terminal.update(cx, |terminal, cx| terminal.close(id, cx));
-            let short = short.clone();
-            cx.background_spawn(async move { sessions::stop(&short) }).detach();
         }
+        self.record_runs();
         let message = if targets.is_empty() {
             t("workspace.nothing_to_pause").to_string()
         } else {
             crate::i18n::count(targets.len() as u64, "workspace.paused_count_session_sessions_that")
         };
         window.push_notification(message, cx);
-        self.refresh(cx);
+        cx.notify();
     }
 
     fn switch_session(&mut self, _: &SwitchSession, _: &mut Window, cx: &mut Context<Self>) {
@@ -2850,44 +2860,33 @@ impl Workspace {
         let Some(project) = self.project(&id).cloned() else {
             return true;
         };
-        let flag = match self.models_flag(&project) {
-            Ok(flag) => flag,
-            Err(message) => {
-                window.push_notification(message, cx);
-                return true;
-            }
-        };
+        if let Err(message) = self.models_flag(&project) {
+            window.push_notification(message, cx);
+            return true;
+        }
         self.starting.insert(id.clone());
-        let (cwd, session_name) = (project.path().to_path_buf(), project.session_name());
+        let cwd = project.path().to_path_buf();
         let (new_name, source_name) = (project.name().to_string(), original.name().to_string());
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
-                .background_spawn({
-                    let cwd = cwd.clone();
-                    async move { sessions::clone_session(&cwd, &session, &session_name, &flag) }
-                })
-                .await;
+            let result = cx.background_spawn(async move { sessions::copy_session(&cwd, &session) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let id = this.live_key(&id);
                 this.starting.remove(&id);
                 match result {
                     Ok(copy) => {
                         this.store.bind(&id, &copy);
-                        this.bound_here.insert(copy);
+                        this.bound_here.insert(copy.clone());
                         this.reload();
+                        this.launch(&id, sessions::Start::Resume, &copy, Failure::New, cx);
                         window.push_notification(
                             tr!("workspace.cloned_from", name = new_name, source = source_name),
                             cx,
                         );
                     }
-                    Err(StartError::NotTrusted) => {
-                        this.errors.insert(id.clone(), (Failure::New, t("sessions.folder_not_trusted").into()));
-                    }
-                    Err(StartError::Failed(message)) => {
+                    Err(message) => {
                         this.errors.insert(id.clone(), (Failure::New, message));
                     }
                 }
-                this.refresh(cx);
                 cx.notify();
             });
         })
@@ -2952,17 +2951,11 @@ impl Workspace {
         };
     }
 
-    /// Stop the project's background session if it is running: the project is leaving Pult.
-    fn stop_session_of(&self, id: &str, cx: &mut Context<Self>) {
-        if let Some(short) = self
-            .project(id)
-            .and_then(Project::session)
-            .and_then(|session| self.agent(session))
-            .filter(|agent| agent.is_background() && agent.is_running())
-            .and_then(|agent| agent.id.clone())
-        {
-            cx.background_spawn(async move { sessions::stop(&short) }).detach();
-        }
+    /// Stop the project's session if it runs in Pult: the project is leaving Pult.
+    fn stop_session_of(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.stop_process(id, cx);
+        self.to_start.retain(|(queued, _)| queued != id);
+        self.record_runs();
     }
 
     /// For checking without clicks: `PULT_DO` runs commands at launch, separated by `;` —
@@ -2985,6 +2978,43 @@ impl Workspace {
                 ["about", id, text] => self.set_about(id, text, cx),
                 ["remove", id] => self.forget_project(id, window, cx),
                 ["show", id] => self.select(id, window, cx),
+                // Sessions without clicks: a new one, pause, continue, restart, and a message typed into it.
+                ["session", id] => self.new_session(id, window, cx),
+                ["pause", id] => self.pause(id, true, window, cx),
+                ["continue", id] => {
+                    if let Some(project) = self.project(id).cloned() {
+                        self.resume(&project, cx);
+                    }
+                }
+                ["restart", id] => self.restart_session(id, true, window, cx),
+                // `after:<seconds>:<command>` — the command later (a session needs time to start).
+                ["after", seconds, rest @ ..] => {
+                    let seconds: u64 = seconds.parse().unwrap_or(1);
+                    let command = rest.join(":");
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_secs(seconds)).await;
+                        let _ = this.update_in(cx, |this, window, cx| this.run_script(&command, window, cx));
+                    })
+                    .detach();
+                }
+                // Keys into the session's terminal: `key:<project>:down,enter,esc`.
+                ["key", id, keys] => {
+                    let bytes: Vec<u8> = keys
+                        .split(',')
+                        .flat_map(|key| match key {
+                            "down" => b"\x1b[B".to_vec(),
+                            "up" => b"\x1b[A".to_vec(),
+                            "enter" => b"\r".to_vec(),
+                            "esc" => b"\x1b".to_vec(),
+                            other => other.as_bytes().to_vec(),
+                        })
+                        .collect();
+                    self.terminal.update(cx, |terminal, _| terminal.write_raw(id, bytes));
+                }
+                ["quit"] => crate::exit::request(crate::exit::Exit::Quit, Box::new(|cx| cx.quit()), None, cx),
+                ["say", id, text] => {
+                    let _ = self.terminal.update(cx, |terminal, _| terminal.send_command(id, text));
+                }
                 // The stuck-code screen as it looks, without a second computer: `code-stuck:<project>:<dirty|clone|big|…>`.
                 ["code-stuck", id, kind] => {
                     let manifest = crate::code::Manifest { device_name: "Test computer".into(), ..Default::default() };
@@ -3349,6 +3379,10 @@ impl Workspace {
             t("workspace.waiting_for_answer_in_terminal")
         } else if project.session().is_none() {
             t("workspace.no_session_chosen")
+        } else if self.ended.contains_key(project.id()) {
+            t("workspace.session_ended")
+        } else if self.continue_turn.contains_key(project.id()) {
+            t("workspace.turn_cut_off")
         } else {
             match activity {
                 Some(Activity::Working) => t("workspace.working"),
@@ -3387,15 +3421,18 @@ impl Workspace {
         let provider = self.provider_of(project);
         let glm = provider == crate::models::Provider::Glm;
         let has_state = missing || remote || asking || activity.is_some_and(|activity| activity != Activity::Ready);
+        // A turn cut off when Pult stopped, being continued: said in the row until the turn starts.
+        let cut_off = self.continue_turn.contains_key(project.id());
         let item = SidebarMenuItem::new(project.name().to_string())
             .accessibility_label(format!("{}, {tip}", project.name()))
             .label_style(label_style)
             .active(on)
-            .when(has_state || glm, |item| {
+            .when(has_state || glm || cut_off, |item| {
                 let id = id.clone();
                 item.suffix(move |_, _| -> AnyElement {
                     // A project on GLM says so in its row: which models answer is part of what the row is.
                     let mark = glm.then(|| div().text_xs().text_color(muted).child(t("models.glm")));
+                    let note = cut_off.then(|| div().text_xs().text_color(muted).child(t("workspace.turn_cut_off")));
                     let icon = if !has_state {
                         div().into_any_element()
                     } else if missing {
@@ -3419,7 +3456,7 @@ impl Workspace {
                         .items_center()
                         .child(icon)
                         .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx));
-                    h_flex().gap_1p5().children(mark).when(has_state, |row| row.child(state)).into_any_element()
+                    h_flex().gap_1p5().children(note).children(mark).when(has_state, |row| row.child(state)).into_any_element()
                 })
             })
             .context_menu({
@@ -3938,7 +3975,7 @@ impl Workspace {
                 cx,
             ));
         }
-        if self.starting.contains(&id) {
+        if self.starting.contains(&id) || self.to_start.iter().any(|(queued, _)| *queued == id) || self.moving_in_here(&project) {
             return Some(terminal::placeholder_with(
                 t("workspace.session_is_starting"),
                 tr!("workspace.picking_up_name_where_it", name = project.name()),
@@ -3947,7 +3984,11 @@ impl Workspace {
                 cx,
             ));
         }
-        if let Some(short) = self.failed(&project) {
+        // The session runs in its terminal: the terminal shows it.
+        if self.terminal.read(cx).is_open(&id) {
+            return None;
+        }
+        if let Some(last_line) = self.ended.get(&id) {
             let (resume, new_session) = {
                 let (workspace, id) = (workspace.clone(), id.clone());
                 let workspace2 = workspace.clone();
@@ -3965,9 +4006,12 @@ impl Workspace {
                     },
                 )
             };
-            let text = sessions::last_failure(&short).unwrap_or_else(|| t("workspace.session_failed_no_reason").to_string());
+            let text = match last_line {
+                Some(line) => tr!("workspace.session_ended_last_line", line = line),
+                None => t("workspace.session_ended_no_line").to_string(),
+            };
             return Some(terminal::placeholder(
-                t("workspace.session_stopped_with_error"),
+                t("workspace.session_ended"),
                 text,
                 vec![
                     Button::new("failed-new").label(t("workspace.new_session")).on_click(new_session),
@@ -3977,9 +4021,8 @@ impl Workspace {
             ));
         }
         match self.agent(session) {
-            Some(agent) if agent.is_background() && !self.is_paused(&project) => None,
             Some(agent) if agent.is_running() => {
-                if self.terminal.read(cx).pid(&id) == agent.pid {
+                if self.is_ours(agent) {
                     None
                 } else {
                     let switch = {
@@ -4238,11 +4281,18 @@ impl Workspace {
         let workspace = cx.entity().downgrade();
         let id = project.id().to_string();
         let agent = self.agent(session);
-        let memory = agent
-            .and_then(|agent| agent.pid)
-            .and_then(|pid| self.memory.get(&pid))
-            .map(|mb| tr!("workspace.mb_mb", mb = mb))
-            .unwrap_or_else(|| "—".into());
+        // Where the process runs, and its memory: in Pult (its child, permissions go to Pult) or in another terminal.
+        let process: String = match agent.filter(|agent| agent.is_running()) {
+            Some(agent) => {
+                let place = if self.is_ours(agent) { t("workspace.process_in_pult") } else { t("workspace.process_elsewhere") };
+                match agent.pid.and_then(|pid| self.memory.get(&pid)) {
+                    Some(mb) => format!("{place} · {}", tr!("workspace.mb_mb", mb = mb)),
+                    None => place.to_string(),
+                }
+            }
+            None if self.runs_here(&id) => t("workspace.process_in_pult").to_string(),
+            None => "—".into(),
+        };
         let last = sessions::last_activity(project.path(), session)
             .map(sessions::ago)
             .unwrap_or_else(|| "—".into());
@@ -4254,10 +4304,6 @@ impl Workspace {
                 .child(div().flex_1().min_w_0().child(value))
         };
         let session_full = session.to_string();
-        let skips = agent
-            .filter(|agent| agent.is_background())
-            .and_then(|agent| agent.id.as_deref())
-            .and_then(sessions::skips_permissions);
         let paused = activity == Some(Activity::Stopped);
         let remote = self.elsewhere(project).is_some();
         let starting = self.starting.contains(&id) || self.handoff.contains_key(&id);
@@ -4331,37 +4377,9 @@ impl Workspace {
                                 .into_any_element(),
                         ))
                     })
-                    .child(row(t("workspace.memory"), div().child(memory).into_any_element()))
-                    .when_some(skips, |this, skips| {
-                        let skip = {
-                            let (workspace, id) = (workspace.clone(), id.clone());
-                            move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut gpui_kit::App| {
-                                let _ = workspace.update(cx, |this, cx| this.skip_permissions(&id, false, window, cx));
-                            }
-                        };
-                        this.child(row(
-                            t("workspace.permissions"),
-                            h_flex()
-                                .gap_2()
-                                .child(div().flex_1().min_w_0().truncate().child(if skips {
-                                    t("workspace.no_prompts")
-                                } else {
-                                    t("workspace.asks")
-                                }))
-                                .when(!skips, |this| {
-                                    this.child(
-                                        Button::new("session-skip-permissions")
-                                            .outline()
-                                            .xsmall()
-                                            .label(t("workspace.restart_without_prompts"))
-                                            .tooltip(t("workspace.claude_will_stop_asking_permission"))
-                                            .disabled(starting)
-                                            .on_click(skip),
-                                    )
-                                })
-                                .into_any_element(),
-                        ))
-                    })
+                    .child(row(t("workspace.process_row"), div().child(process).into_any_element()))
+                    // Every start goes without permission prompts (the owner's decision): nothing to switch.
+                    .child(row(t("workspace.permissions"), div().child(t("workspace.no_prompts")).into_any_element()))
                     .child({
                         let (main, note, warn): (SharedString, SharedString, bool) =
                             match self.code_rows.get(session).cloned().unwrap_or(crate::code::Summary::None) {
@@ -4758,13 +4776,39 @@ impl Workspace {
     }
 }
 
-/// Poll Claude Code: sessions and the memory of their processes.
+/// Wait for a closed session's process to exit (SIGHUP was sent when its terminal closed). One that is still there
+/// after `limit` gets SIGTERM, then SIGKILL: a second process on the same conversation must never start beside it.
+fn wait_exit(pid: u32, limit: Duration) {
+    let gone = |within: Duration| {
+        let deadline = std::time::Instant::now() + within;
+        while sessions::alive(pid) {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        true
+    };
+    if gone(limit) {
+        return;
+    }
+    let Ok(raw) = libc::pid_t::try_from(pid) else {
+        return;
+    };
+    // SAFETY: a signal to a process Pult started; the pid was checked alive a moment ago.
+    unsafe { libc::kill(raw, libc::SIGTERM) };
+    if !gone(Duration::from_secs(3)) {
+        // SAFETY: as above.
+        unsafe { libc::kill(raw, libc::SIGKILL) };
+        gone(Duration::from_secs(2));
+    }
+}
+
+/// The running sessions and the memory of their processes.
 fn poll_agents() -> Polled {
-    // The registry first: read right before the list, so start times and list belong to one moment.
     let live = sessions::live_sessions();
-    let agents = sessions::try_agents();
-    let missing = agents.as_ref().is_none_or(Vec::is_empty) && !sessions::installed();
-    let agents = if missing { Some(Vec::new()) } else { agents };
+    let agents = Some(sessions::agents_from_live(&live));
+    let missing = !sessions::installed();
     let memory = agents
         .iter()
         .flatten()

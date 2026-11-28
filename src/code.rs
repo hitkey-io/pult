@@ -322,7 +322,7 @@ fn pinned_folder(paths: &Paths, session: &str) -> Option<PathBuf> {
 }
 
 /// The folder the session is in now: the last `"cwd"` of its conversation (inside a worktree — the worktree).
-fn last_cwd(transcript: &Path) -> Option<PathBuf> {
+pub(crate) fn last_cwd(transcript: &Path) -> Option<PathBuf> {
     use std::io::{Read as _, Seek as _, SeekFrom};
     let mut file = fs::File::open(transcript).ok()?;
     let length = file.metadata().ok()?.len();

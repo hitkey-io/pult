@@ -1,15 +1,14 @@
 //! Claude Code sessions: each Pult project has one pinned to it.
 //!
-//! Pult doesn't store transcripts itself and doesn't parse their format to work — everything goes through
-//! the Claude Code CLI:
-//! - `claude agents --json --all` — which sessions are running now and what they do (background ones and
-//!   those open in other windows); `claude --bg -n <project>` — a new background session,
-//!   `claude --resume <id> --bg` — start the pinned one from the same place, `claude stop <id>` — pause
-//!   (the transcript stays on disk); `claude attach <id>` in Pult's terminal — attach to a background session.
+//! Since 0.3.0 a session is a plain interactive `claude` running in the project's terminal inside Pult — a child of
+//! Pult, so macOS attributes what it does (permissions, App Management) to Pult and not to a versioned Claude Code
+//! binary, the way iTerm works. Pult owns the process: it starts it (`launch_args` + `launch`), pauses it (closes
+//! the terminal: SIGHUP, Claude Code finishes writing the transcript), and after a restart of Pult starts again every
+//! session that was running (`runs.rs`). What a running session is doing comes from the live registry
+//! `~/.claude/sessions/<pid>.json` (`live_sessions`, `agents_from_live`) and from the program's own reports over
+//! OSC 7501 (`program_status.rs`); no `claude agents` poll.
 //!
-//! Background sessions are held by the Claude Code supervisor, not by Pult: close Pult and Claude keeps working.
-//! Pult starts the supervisor itself, as a launchd job (`ensure_daemon`): otherwise macOS attributes it to
-//! Pult, and after Pult quits a ghost of the app stays in the Dock.
+//! Background sessions (`claude --bg`) of Pult 0.2 and older are read once, to move them in (`try_agents`).
 //! The list of a folder's transcripts comes from the file names `~/.claude/projects/<folder>/<id>.jsonl`
 //! (this location is documented); the title from the contents is best effort.
 
@@ -140,6 +139,9 @@ pub struct Live {
     pub name: Option<String>,
     /// `procStart`: tells this process from another that got the same pid later.
     pub proc_start: String,
+    /// `interactive` — a `claude` in a terminal (Pult's or another one), `bg` — a background session.
+    pub kind: String,
+    pub cwd: Option<PathBuf>,
 }
 
 fn parse_live(bytes: &[u8]) -> Option<(u32, Live)> {
@@ -154,6 +156,8 @@ fn parse_live(bytes: &[u8]) -> Option<(u32, Live)> {
             waiting_for: text("waitingFor"),
             name: text("name"),
             proc_start: text("procStart").unwrap_or_default(),
+            kind: text("kind").unwrap_or_default(),
+            cwd: text("cwd").map(PathBuf::from),
         },
     ))
 }
@@ -174,6 +178,27 @@ pub fn live_sessions() -> HashMap<u32, Live> {
         .collect()
 }
 
+/// The running sessions as `Agent`s, from the live registry alone: every `claude` process, Pult's and others'.
+/// A session has an entry only while its process runs.
+pub fn agents_from_live(live: &HashMap<u32, Live>) -> Vec<Agent> {
+    let mut agents: Vec<Agent> = live
+        .iter()
+        .map(|(pid, live)| {
+            let mut agent = Agent {
+                session_id: live.session_id.clone(),
+                kind: if live.kind == "bg" { "background".into() } else { live.kind.clone() },
+                pid: Some(*pid),
+                cwd: live.cwd.clone(),
+                ..Agent::default()
+            };
+            agent.apply_live(live);
+            agent
+        })
+        .collect();
+    agents.sort_by_key(|agent| agent.pid);
+    agents
+}
+
 /// A saved transcript of the folder.
 #[derive(Clone, Debug)]
 pub struct Transcript {
@@ -181,13 +206,6 @@ pub struct Transcript {
     pub title: String,
     pub modified: SystemTime,
     pub size: u64,
-}
-
-#[derive(Debug)]
-pub enum StartError {
-    /// The folder wasn't trusted: Claude Code will ask about it itself if run in the terminal.
-    NotTrusted,
-    Failed(String),
 }
 
 /// Every session Pult starts runs without permission prompts.
@@ -201,6 +219,48 @@ pub const SKIP_PERMISSIONS: &str = "--dangerously-skip-permissions";
 /// across restarts; the `CLAUDE_BG_ISOLATION` variable is not carried into a background session (checked
 /// on Claude Code 2.1.330).
 pub const SHARED_CHECKOUT: [&str; 2] = ["--settings", r#"{"worktree":{"bgIsolation":"none"}}"#];
+
+/// How a session starts in Pult's terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// A new conversation under an id Pult chose (`new_session_id`).
+    New,
+    /// The pinned conversation, from where it left off: the same id, the transcript goes on.
+    Resume,
+}
+
+/// The `claude` arguments of a session in Pult's terminal. Built at every start, not kept anywhere: the name,
+/// "no permission prompts" (`SKIP_PERMISSIONS`, the owner's decision) and the project's models (`settings` — the
+/// `--settings` value, `models::session_flag`) always come from Pult's own state of the moment.
+pub fn launch_args(start: Start, session_id: &str, name: &str, settings: &str) -> Vec<String> {
+    let first = match start {
+        Start::New => "--session-id",
+        Start::Resume => "--resume",
+    };
+    [first, session_id, "-n", name, SKIP_PERMISSIONS, "--settings", settings].into_iter().map(str::to_string).collect()
+}
+
+/// What Pult's terminal runs for a session: the program, its arguments and the environment on top of Pult's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Launch {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// `claude <args>` with the user's login environment, like a new iTerm tab: `claude` straight, so the terminal's
+/// child process is Claude Code itself (its pid is the one in the live registry). Without an answer from the login
+/// shell — through `zsh -lc`, as before. Reads the login shell (cached for an hour): call off the main thread.
+pub fn launch(args: Vec<String>) -> Launch {
+    match login_env() {
+        Some(env) => Launch { program: env.claude, args, env: env.vars },
+        None => {
+            let mut all = vec!["-lc".to_string(), EXEC_CLAUDE.to_string(), "claude".to_string()];
+            all.extend(args);
+            Launch { program: PathBuf::from("/bin/zsh"), args: all, env: Vec::new() }
+        }
+    }
+}
 
 /// The project's main session name: the folder in lowercase, underscores and spaces as hyphens, plus `-main`
 /// (`EMBER` → `ember-main`, `CEDAR_GARDEN` → `cedar-garden-main`). Like git's main branch:
@@ -323,7 +383,6 @@ pub fn login_command(script: &str) -> Command {
 
 /// `claude` with the user's login environment.
 pub fn claude(cwd: &Path, args: &[&str]) -> Command {
-    ensure_daemon();
     let mut command = match login_env() {
         Some(env) => {
             let mut command = Command::new(&env.claude);
@@ -359,31 +418,6 @@ pub fn memory_pressure() -> u32 {
         )
     };
     if found == 0 { value.max(0) as u32 } else { 0 }
-}
-
-/// Why a background session failed: the text of its last timeline entry, when that entry is `failed`.
-pub fn last_failure(short_id: &str) -> Option<String> {
-    use std::io::{Read as _, Seek as _, SeekFrom};
-    let path = dirs::home_dir()?.join(".claude/jobs").join(short_id).join("timeline.jsonl");
-    let mut file = fs::File::open(path).ok()?;
-    let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(256 << 10))).ok()?;
-    let mut tail = String::new();
-    file.read_to_string(&mut tail).ok()?;
-    let last: serde_json::Value = tail.lines().rev().find_map(|line| serde_json::from_str(line).ok())?;
-    if last.get("state").and_then(serde_json::Value::as_str) != Some("failed") {
-        return None;
-    }
-    let text = ["text", "detail"]
-        .iter()
-        .filter_map(|key| last.get(*key).and_then(serde_json::Value::as_str))
-        .map(str::trim)
-        .find(|text| !text.is_empty())?;
-    let mut text: String = text.chars().take(600).collect();
-    if text.chars().count() == 600 {
-        text.push('…');
-    }
-    Some(text)
 }
 
 /// A call with a time limit: a hung `claude` doesn't block Pult. If it doesn't fit, the process is killed
@@ -423,30 +457,6 @@ pub fn output_within(command: &mut Command, limit: Duration) -> std::io::Result<
 }
 
 /// The shell couldn't find `claude`.
-pub fn not_installed_message() -> &'static str {
-    t("sessions.claude_code_not_found_install")
-}
-
-/// How long to wait for a session to start or resume.
-const START_LIMIT: Duration = Duration::from_secs(60);
-
-/// The start error text for a person: what happened and what to do.
-fn start_failure(error: &std::io::Error) -> StartError {
-    if error.kind() == std::io::ErrorKind::TimedOut {
-        StartError::Failed(
-            t("sessions.claude_code_didn_t_respond")
-                .to_string(),
-        )
-    } else {
-        StartError::Failed(tr!("sessions.couldn_t_start_claude_code", error = error))
-    }
-}
-
-/// A `claude` response showing it's missing: the shell couldn't find the command.
-fn not_installed(text: &str) -> bool {
-    text.contains("no such file or directory") || text.contains("command not found")
-}
-
 /// Whether Claude Code is installed: the user's shell finds `claude` (or it lies where the installer puts it).
 pub fn installed() -> bool {
     if let Some(env) = login_env() {
@@ -457,38 +467,38 @@ pub fn installed() -> bool {
     output_within(&mut command, Duration::from_secs(15)).is_ok_and(|output| output.status.success())
 }
 
-/// The same arguments for running in Pult's terminal.
-pub fn shell_args(args: &[&str]) -> Vec<String> {
-    ensure_daemon();
-    let mut all = vec!["-lc".to_string(), EXEC_CLAUDE.to_string(), "claude".to_string()];
-    all.extend(args.iter().map(|arg| arg.to_string()));
-    all
-}
-
-/// The label of the launchd job Pult uses to start the Claude Code supervisor.
+/// The label of the launchd job Pult 0.2 and older used to start the Claude Code supervisor.
 const DAEMON_LABEL: &str = "io.hitkey.pult.claude-daemon";
 
-/// Claude Code starts the background-session supervisor (`claude daemon`) itself — on the first `claude` call
-/// that needs it. Then macOS attributes it to the caller: to Pult. Pult quits or updates — and its ghost
-/// hangs in the Dock ("exited-with-subordinates") while the supervisor and its sessions live. So before any
-/// `claude` call Pult starts the supervisor itself, as a launchd job: that way it belongs to the system.
-/// The mode is the same as self-start (`--origin transient`): with no clients and sessions the supervisor
-/// exits by itself.
-pub fn ensure_daemon() {
-    static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    if daemon_alive() {
-        return;
-    }
-    let Ok(_starting) = STARTING.lock() else {
-        return;
+/// Pult 0.2 started the background-session supervisor as a launchd job of its own. Sessions no longer go through
+/// it: once the supervisor has exited (it is transient — with no sessions left it quits), the job is unloaded and
+/// its file removed. While it still runs (background sessions Pult didn't start), it is left alone and tried again
+/// at the next launch. Returns whether nothing of the job is left.
+pub fn retire_daemon_job() -> bool {
+    let Some(home) = dirs::home_dir() else {
+        return true;
     };
-    if daemon_alive() || start_daemon().is_err() {
-        return;
+    let plist = dirs::data_dir().unwrap_or_else(|| home.join("Library/Application Support")).join("pult").join("claude-daemon.plist");
+    // No file of ours: the job (if any) isn't this Pult's — another profile's, or already gone.
+    if !plist.exists() {
+        return true;
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !daemon_alive() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(100));
+    let Ok(meta) = fs::metadata(&home) else {
+        return true;
+    };
+    let uid = std::os::unix::fs::MetadataExt::uid(&meta);
+    let job = format!("gui/{uid}/{DAEMON_LABEL}");
+    let loaded = Command::new("/bin/launchctl").args(["print", &job]).output().is_ok_and(|output| output.status.success());
+    if !loaded {
+        let _ = fs::remove_file(&plist);
+        return true;
     }
+    if daemon_alive() {
+        return false;
+    }
+    let _ = Command::new("/bin/launchctl").args(["bootout", &job]).output();
+    let _ = fs::remove_file(&plist);
+    true
 }
 
 /// Whether the supervisor is alive: its pid is in `~/.claude/daemon.lock`.
@@ -503,137 +513,84 @@ fn daemon_alive() -> bool {
         .is_some_and(|pid| alive(pid as u32))
 }
 
-fn start_daemon() -> std::io::Result<()> {
-    let home = dirs::home_dir().ok_or_else(|| std::io::Error::other("no home folder"))?;
-    let dir = dirs::data_dir().unwrap_or_else(|| home.join("Library/Application Support")).join("pult");
-    fs::create_dir_all(&dir)?;
-    let plist = dir.join("claude-daemon.plist");
-    // The job carries the user's whole shell environment, tokens included — only the user may read it.
-    {
-        use std::{io::Write, os::unix::fs::OpenOptionsExt, os::unix::fs::PermissionsExt};
-        let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&plist)?;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        file.write_all(daemon_plist(&home).as_bytes())?;
-    }
-    let uid = std::os::unix::fs::MetadataExt::uid(&fs::metadata(&home)?);
-    // The job is already loaded (the supervisor ran and exited) — just start it again. Unloading and
-    // reloading is not possible: `bootout` doesn't take effect at once, and the next `bootstrap` fails with error 5.
-    let job = format!("gui/{uid}/{DAEMON_LABEL}");
-    let loaded = Command::new("/bin/launchctl").args(["print", &job]).output().is_ok_and(|output| output.status.success());
-    if loaded
-        && Command::new("/bin/launchctl").args(["kickstart", &job]).output().is_ok_and(|output| output.status.success())
-    {
-        return Ok(());
-    }
-    let output = Command::new("/bin/launchctl")
-        .args(["bootstrap", &format!("gui/{uid}")])
-        .arg(&plist)
-        .output()?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(String::from_utf8_lossy(&output.stderr).into_owned()))
-    }
+/// A pinned session of Pult 0.2 that ran in the background: to start again in Pult's terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MovedIn {
+    /// The project key.
+    pub id: String,
+    pub session: String,
+    /// It was in the middle of a turn.
+    pub busy: bool,
 }
 
-fn daemon_plist(home: &Path) -> String {
-    let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    // The supervisor starts every session process, and they inherit its environment: it gets the user's full
-    // shell environment, otherwise sessions miss whatever `~/.zshrc` adds to PATH.
-    let (program, mut vars) = match login_env() {
-        Some(env) => {
-            let claude = escape(&env.claude.to_string_lossy());
-            (format!("<string>{claude}</string><string>daemon</string><string>run</string><string>--origin</string><string>transient</string>"), env.vars)
+/// What a background job's `state.json` says about its session: the short id, the supervisor's state, when.
+fn job_of(state: &serde_json::Value) -> Option<(String, String, String, String)> {
+    let text = |key: &str| state.get(key).and_then(serde_json::Value::as_str).map(str::to_string);
+    Some((text("sessionId")?, text("daemonShort")?, text("state").unwrap_or_default(), text("updatedAt").unwrap_or_default()))
+}
+
+/// Which pinned sessions (project key, session) Pult 0.2 kept alive in the background, from the jobs' `state.json`
+/// (newest job of a session wins): not stopped, not failed. Each with its short id and whether a turn was going on.
+pub fn background_jobs(claude_dir: &Path, pinned: &[(String, String)]) -> Vec<(MovedIn, String)> {
+    let mut newest: HashMap<String, (String, String, String)> = HashMap::new();
+    for entry in fs::read_dir(claude_dir.join("jobs")).into_iter().flatten().filter_map(Result::ok) {
+        let Some(state) = fs::read(entry.path().join("state.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()) else {
+            continue;
+        };
+        let Some((session, short, job_state, updated)) = job_of(&state) else {
+            continue;
+        };
+        if newest.get(&session).is_none_or(|(_, _, seen)| *seen < updated) {
+            newest.insert(session, (short, job_state, updated));
         }
-        None => {
-            let script = escape(&format!("{} daemon run --origin transient", EXEC_CLAUDE.trim_end_matches(" \"$@\"")));
-            (format!("<string>/bin/zsh</string><string>-lc</string><string>{script}</string>"), Vec::new())
-        }
-    };
-    if !vars.iter().any(|(key, _)| key == "LANG") {
-        vars.push(("LANG".into(), "en_US.UTF-8".into()));
     }
-    let environment: String = vars
+    pinned
         .iter()
-        .map(|(key, value)| format!("<key>{}</key><string>{}</string>", escape(key), escape(value)))
+        .filter_map(|(id, session)| {
+            let (short, state, _) = newest.get(session)?;
+            (!matches!(state.as_str(), "stopped" | "failed" | "")).then(|| {
+                (MovedIn { id: id.clone(), session: session.clone(), busy: state == "working" }, short.clone())
+            })
+        })
+        .collect()
+}
+
+/// Move Pult 0.2's background sessions in (once): the live ones are stopped (`claude stop` — their supervisor is
+/// running, so this starts nothing new) and waited for; the sessions to start again in Pult's terminal are returned.
+/// Then Pult's old launchd job for the supervisor goes once it has exited.
+pub fn move_in(pinned: &[(String, String)]) -> Vec<MovedIn> {
+    let claude_dir = dirs::home_dir().unwrap_or_default().join(".claude");
+    let jobs = background_jobs(&claude_dir, pinned);
+    let live = live_sessions();
+    let running: Vec<(u32, &str)> = jobs
+        .iter()
+        .filter_map(|(moved, short)| {
+            let pid = live.iter().find(|(_, live)| live.kind == "bg" && live.session_id == moved.session).map(|(pid, _)| *pid)?;
+            Some((pid, short.as_str()))
+        })
         .collect();
-    let home = escape(&home.to_string_lossy());
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Label</key><string>{DAEMON_LABEL}</string>
-	<key>ProgramArguments</key>
-	<array>{program}</array>
-	<key>WorkingDirectory</key><string>{home}</string>
-	<key>EnvironmentVariables</key><dict>{environment}</dict>
-	<key>RunAtLoad</key><true/>
-	<key>KeepAlive</key><false/>
-	<key>AbandonProcessGroup</key><true/>
-	<key>StandardOutPath</key><string>/dev/null</string>
-	<key>StandardErrorPath</key><string>/dev/null</string>
-</dict>
-</plist>
-"#
-    )
-}
-
-/// All sessions Claude Code knows: background (including stopped) and open in windows.
-pub fn agents() -> Vec<Agent> {
-    try_agents().unwrap_or_default()
-}
-
-/// The sessions Claude Code knows; `None` — it didn't answer (slow, busy, failed): that is not "no sessions".
-/// One entry Pult can't read (a newer Claude Code changed a field) doesn't hide the others.
-pub fn try_agents() -> Option<Vec<Agent>> {
-    let home = dirs::home_dir().unwrap_or_default();
-    let output = output_within(&mut claude(&home, &["agents", "--json", "--all"]), Duration::from_secs(20)).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    parse_agents(&output.stdout)
-}
-
-fn parse_agents(stdout: &[u8]) -> Option<Vec<Agent>> {
-    let text = String::from_utf8_lossy(stdout);
-    let start = text.find('[')?;
-    let entries: Vec<serde_json::Value> = serde_json::from_str(&text[start..]).ok()?;
-    Some(entries.into_iter().filter_map(|entry| serde_json::from_value(entry).ok()).collect())
-}
-
-/// A new background session named after the project. Returns its full id.
-/// `settings` — the `--settings` value for the project's models (`models::session_flag`).
-pub fn start_new(cwd: &Path, name: &str, settings: &str) -> Result<String, StartError> {
-    let short = run_background(cwd, &["--bg", "-n", name, SKIP_PERMISSIONS, SHARED_CHECKOUT[0], settings])?;
-    agents()
-        .into_iter()
-        .find(|agent| agent.id.as_deref() == Some(short.as_str()))
-        .map(|agent| agent.session_id)
-        .ok_or_else(|| StartError::Failed(t("sessions.claude_code_didn_t_return").into()))
-}
-
-/// A copy of `source` under a new id, started in the background as `name` in `cwd`: the new session remembers
-/// everything said so far and goes on separately. Returns the new full id.
-///
-/// The transcript is copied by Pult rather than with `--fork-session`: a forked background session writes its
-/// transcript only after its first answer, so a fork paused before that would lose the conversation. A line
-/// still being written (the source is answering) is left out.
-pub fn clone_session(cwd: &Path, source: &str, name: &str, settings: &str) -> Result<String, StartError> {
-    let from = transcript_path(cwd, source).ok_or_else(|| StartError::Failed(t("sessions.no_conversation_to_copy").into()))?;
-    let id = new_session_id().map_err(|error| StartError::Failed(tr!("sessions.couldn_t_copy_conversation", error = error)))?;
-    copy_transcript(&from, &transcripts_dir(cwd), source, &id)
-        .map_err(|error| StartError::Failed(tr!("sessions.couldn_t_copy_conversation", error = error)))?;
-    let short = run_background(cwd, &["--resume", &id, "--bg", "-n", name, SKIP_PERMISSIONS, SHARED_CHECKOUT[0], settings])?;
-    for _ in 0..10 {
-        if let Some(agents) = try_agents()
-            && let Some(agent) = agents.iter().find(|agent| agent.id.as_deref() == Some(short.as_str()))
-        {
-            return Ok(agent.session_id.clone());
+    if daemon_alive() {
+        for (_, short) in &jobs {
+            stop(short);
         }
-        std::thread::sleep(Duration::from_millis(500));
     }
-    Err(StartError::Failed(t("sessions.started_but_not_listed").into()))
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while running.iter().any(|(pid, _)| alive(*pid)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    retire_daemon_job();
+    jobs.into_iter().map(|(moved, _)| moved).collect()
+}
+
+
+/// A copy of `source`'s conversation under a new id, to start as a session of its own: it remembers everything
+/// said so far and goes on separately. Returns the new id. A line still being written (the source is answering) is
+/// left out. Copied by Pult rather than with `--fork-session`, so the copy exists before its first answer.
+pub fn copy_session(cwd: &Path, source: &str) -> Result<String, String> {
+    let from = transcript_path(cwd, source).ok_or_else(|| t("sessions.no_conversation_to_copy").to_string())?;
+    let id = new_session_id().map_err(|error| tr!("sessions.couldn_t_copy_conversation", error = error))?;
+    copy_transcript(&from, &transcripts_dir(cwd), source, &id).map_err(|error| tr!("sessions.couldn_t_copy_conversation", error = error))?;
+    Ok(id)
 }
 
 /// Write `from` (the conversation of `source`) into `dir` as `<id>.jsonl`, the session id in each record
@@ -679,7 +636,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// A random (version 4) UUID, the form Claude Code uses for session ids.
-fn new_session_id() -> std::io::Result<String> {
+pub fn new_session_id() -> std::io::Result<String> {
     use std::io::Read as _;
     let mut bytes = [0u8; 16];
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
@@ -689,308 +646,19 @@ fn new_session_id() -> std::io::Result<String> {
     Ok(format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32]))
 }
 
-/// Start the pinned session in the background from the same place.
-///
-/// Claude Code still keeping a record of the session (crashed — `failed`, finished — `done`, unloaded) counts it
-/// as running and `--resume --bg` starts a *copy* under a new id: every Continue made another copy while the
-/// pinned one stayed down. Such a session is restarted with
-/// `respawn` — same id. Returns the session to pin when Claude Code still started a copy (it carries the same
-/// conversation).
-pub fn resume(cwd: &Path, session_id: &str, settings: &str) -> Result<Option<String>, StartError> {
-    let listed = |agents: &[Agent], session: &str| {
-        agents.iter().any(|agent| agent.session_id == session && agent.pid.is_some() && agent.state.as_deref() != Some("failed"))
-    };
-    let known = try_agents()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|agent| agent.session_id == session_id && agent.pid.is_none() && agent.state.as_deref() != Some("stopped"))
-        .find_map(|agent| agent.id);
-    if let Some(short) = known
-        && {
-            set_settings_flag(&short, settings);
-            respawn(&short).is_ok()
-        }
-    {
-        for _ in 0..10 {
-            if try_agents().is_some_and(|agents| listed(&agents, session_id)) {
-                return Ok(None);
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-    }
-    let short = run_background(cwd, &["--resume", session_id, "--bg", SKIP_PERMISSIONS, SHARED_CHECKOUT[0], settings])?;
-    // Under which session Claude Code started it: the same, or a copy.
-    for _ in 0..10 {
-        if let Some(agents) = try_agents()
-            && let Some(agent) = agents.iter().find(|agent| agent.id.as_deref() == Some(short.as_str()))
-        {
-            return Ok((agent.session_id != session_id).then(|| agent.session_id.clone()));
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    Err(StartError::Failed(t("sessions.started_but_not_listed").into()))
-}
-
-/// Whether a background session runs without permission prompts. Claude Code keeps the launch flags in
-/// `~/.claude/jobs/<short id>/state.json` (`respawnFlags`) — an internal file, hence
-/// `None` if it couldn't be read.
-pub fn skips_permissions(short_id: &str) -> Option<bool> {
-    let flags = respawn_flags(short_id)?;
-    let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
-    Some(
-        flags.contains(&SKIP_PERMISSIONS)
-            || flags.windows(2).any(|pair| pair == ["--permission-mode", "bypassPermissions"]),
-    )
-}
-
 /// `~/.claude/jobs/<short id>/state.json` — how Claude Code restarts a background session: working
 /// folder, git worktree, name, flags (`respawnFlags`). An internal file — best effort.
 pub fn job_state_path(short_id: &str) -> PathBuf {
     dirs::home_dir().unwrap_or_default().join(".claude").join("jobs").join(short_id).join("state.json")
 }
 
-/// The flags Claude Code restarts a background session with (`respawnFlags`).
-pub fn respawn_flags(short_id: &str) -> Option<Vec<String>> {
-    let state: serde_json::Value = serde_json::from_str(&fs::read_to_string(job_state_path(short_id)).ok()?).ok()?;
-    Some(
-        state
-            .get("respawnFlags")?
-            .as_array()?
-            .iter()
-            .filter_map(|flag| flag.as_str().map(str::to_string))
-            .collect(),
-    )
-}
-
-/// Make a session Pult restarts work in the project's folder with its neighbours (`SHARED_CHECKOUT`): the
-/// flag is added to the session's `respawnFlags` if it was started without it. A session that already moved
-/// into a worktree stays there; the next ones don't. Best effort — an internal file.
-fn share_checkout(short_id: &str) {
-    let path = job_state_path(short_id);
-    let Ok(text) = fs::read_to_string(&path) else {
-        return;
-    };
-    let Ok(mut state) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return;
-    };
-    let Some(flags) = state.get_mut("respawnFlags").and_then(serde_json::Value::as_array_mut) else {
-        return;
-    };
-    if flags.iter().any(|flag| flag.as_str() == Some(SHARED_CHECKOUT[1])) {
-        return;
-    }
-    // A different `--settings` of the user's own is left alone.
-    if flags.iter().any(|flag| flag.as_str() == Some(SHARED_CHECKOUT[0])) {
-        return;
-    }
-    flags.push(serde_json::Value::String(SHARED_CHECKOUT[0].into()));
-    flags.push(serde_json::Value::String(SHARED_CHECKOUT[1].into()));
-    if let Ok(text) = serde_json::to_string_pretty(&state) {
-        let _ = fs::write(&path, text);
-    }
-}
-
-/// Whether a `--settings` value is one Pult puts there: the shared-checkout JSON or the GLM session file.
-fn ours(value: &str) -> bool {
-    value == SHARED_CHECKOUT[1] || crate::models::is_glm_flag(value)
-}
-
-/// Point the `--settings` flag Pult gave a job (`respawnFlags` in its `state.json`) at `value`; with `add`, also
-/// give it one if it has none. A `--settings` of the user's own is left alone. `true` — the file changed.
-pub fn replace_settings_flag(state_path: &Path, value: &str, add: bool) -> bool {
-    let Ok(text) = fs::read_to_string(state_path) else {
-        return false;
-    };
-    let Ok(mut state) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return false;
-    };
-    let Some(flags) = state.get_mut("respawnFlags").and_then(serde_json::Value::as_array_mut) else {
-        return false;
-    };
-    let at = flags.windows(2).position(|pair| pair[0].as_str() == Some(SHARED_CHECKOUT[0]) && pair[1].as_str().is_some_and(ours));
-    match at {
-        Some(index) if flags[index + 1].as_str() == Some(value) => return false,
-        Some(index) => flags[index + 1] = serde_json::Value::String(value.into()),
-        None if add && !flags.iter().any(|flag| flag.as_str() == Some(SHARED_CHECKOUT[0])) => {
-            flags.push(serde_json::Value::String(SHARED_CHECKOUT[0].into()));
-            flags.push(serde_json::Value::String(value.into()));
-        }
-        None => return false,
-    }
-    serde_json::to_string_pretty(&state).is_ok_and(|text| fs::write(state_path, text).is_ok())
-}
-
-/// The models flag of a background session, for its next restart.
-pub fn set_settings_flag(short_id: &str, value: &str) {
-    replace_settings_flag(&job_state_path(short_id), value, true);
-}
-
-/// Move a running background session to other models: stop it, wait for the process, point its flags at `value`,
-/// `respawn` — the same id, name and conversation.
-pub fn switch_settings(short_id: &str, pid: Option<u32>, value: &str) -> Result<(), StartError> {
-    stop(short_id);
-    if let Some(pid) = pid {
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while alive(pid) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(250));
-        }
-    }
-    set_settings_flag(short_id, value);
-    respawn(short_id)
-}
-
-/// The one entry of a job's `providerEnv` that isn't a provider setting.
-const JOB_CREDENTIAL: &str = "CLAUDE_BG_SESSION_CREDENTIAL";
-
-/// A background job remembers the provider variables it was started with (`providerEnv` in its `state.json`,
-/// the model names among them) and `respawn` applies them again. After a switch between Claude and GLM the saved
-/// GLM model names hold the restarted session on GLM, though the settings are Claude's again (a manual stop and
-/// start makes a new job and cures it). The saved variables are brought
-/// to what a fresh start would take now: the value in the settings' `env`, else in the login shell, else the variable
-/// goes. Returns whether anything changed.
-fn reconcile_provider_env(
-    saved: &mut serde_json::Map<String, serde_json::Value>,
-    settings_env: &serde_json::Map<String, serde_json::Value>,
-    login: &[(String, String)],
-) -> bool {
-    let mut changed = false;
-    let keys: Vec<String> = saved.keys().filter(|key| key.as_str() != JOB_CREDENTIAL).cloned().collect();
-    for key in keys {
-        let wanted = settings_env
-            .get(&key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
-            .or_else(|| login.iter().find(|(name, _)| *name == key).map(|(_, value)| value.clone()))
-            .filter(|value| !value.is_empty());
-        match wanted {
-            Some(value) if saved.get(&key).and_then(serde_json::Value::as_str) == Some(value.as_str()) => {}
-            Some(value) => {
-                saved.insert(key, serde_json::Value::String(value));
-                changed = true;
-            }
-            None => {
-                saved.shift_remove(&key);
-                changed = true;
-            }
-        }
-    }
-    changed
-}
-
-/// Bring a job's saved provider variables up to date before it is restarted (`reconcile_provider_env`). Best
-/// effort — an internal file.
-fn refresh_provider_env(short_id: &str) {
-    let path = job_state_path(short_id);
-    let Ok(text) = fs::read_to_string(&path) else {
-        return;
-    };
-    let Ok(mut state) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return;
-    };
-    let Some(saved) = state.get_mut("providerEnv").and_then(serde_json::Value::as_object_mut) else {
-        return;
-    };
-    let settings_env = dirs::home_dir()
-        .and_then(|home| fs::read_to_string(home.join(".claude").join("settings.json")).ok())
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|settings| settings.get("env").and_then(serde_json::Value::as_object).cloned())
-        .unwrap_or_default();
-    let login = login_env().map(|env| env.vars).unwrap_or_default();
-    if reconcile_provider_env(saved, &settings_env, &login)
-        && let Ok(text) = serde_json::to_string_pretty(&state)
-    {
-        let _ = fs::write(&path, text);
-    }
-}
-
-/// Restart a background session from its `state.json`: same id, name, flags and git worktree.
-pub fn respawn(short_id: &str) -> Result<(), StartError> {
-    share_checkout(short_id);
-    refresh_provider_env(short_id);
+/// Restart a background session (not Pult's — one that was running in a folder being moved) from its
+/// `state.json`: same id, name, flags and git worktree. Whether it was restarted.
+pub fn respawn(short_id: &str) -> bool {
     let home = dirs::home_dir().unwrap_or_default();
-    let output = output_within(&mut claude(&home, &["respawn", short_id]), START_LIMIT).map_err(|error| start_failure(&error))?;
-    let text = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-    if text.contains("Workspace not trusted") {
-        return Err(StartError::NotTrusted);
-    }
-    if text.lines().any(|line| line.trim().starts_with("restarted ")) {
-        return Ok(());
-    }
-    if not_installed(&text) {
-        return Err(StartError::Failed(not_installed_message().to_string()));
-    }
-    let first = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
-    Err(StartError::Failed(tr!("sessions.claude_code_didn_t_restart", first = first)))
-}
-
-/// Restart a background session without permission prompts. A background session's flags are fixed
-/// once and for all (`--resume` with new flags makes a copy with another id), so: stop it, fix the flags
-/// in `state.json` and restart the same session. `claude rm` won't do: for a session with a git worktree
-/// it deletes the worktree itself.
-pub fn relaunch_skipping_permissions(short_id: &str, pid: Option<u32>) -> Result<(), StartError> {
-    stop(short_id);
-    if let Some(pid) = pid {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        while alive(pid) && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-        }
-    }
-    let path = job_state_path(short_id);
-    let failed = |error: String| {
-        StartError::Failed(tr!("sessions.couldn_t_update_session_s", error = error))
-    };
-    let mut state: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&path).map_err(|error| failed(error.to_string()))?)
-            .map_err(|error| failed(error.to_string()))?;
-    let flags = state
-        .get_mut("respawnFlags")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or_else(|| failed(t("sessions.no_respawnflags").into()))?;
-    let mut kept = Vec::new();
-    let mut iter = std::mem::take(flags).into_iter();
-    while let Some(flag) = iter.next() {
-        if flag.as_str() == Some("--permission-mode") {
-            iter.next();
-            continue;
-        }
-        if flag.as_str() != Some(SKIP_PERMISSIONS) {
-            kept.push(flag);
-        }
-    }
-    kept.push(serde_json::Value::String(SKIP_PERMISSIONS.into()));
-    *flags = kept;
-    let text = serde_json::to_string_pretty(&state).map_err(|error| failed(error.to_string()))?;
-    fs::write(&path, text).map_err(|error| failed(error.to_string()))?;
-    respawn(short_id)
-}
-
-/// Like `restart`, but waits until `claude agents` shows the session running again (a background poll elsewhere
-/// might otherwise see it briefly stopped and try to `--resume` it into a copy). Used by the quiet restart that
-/// follows a language-server change, which the person didn't ask for.
-pub fn restart_confirmed(short_id: &str, session_id: &str, pid: Option<u32>) -> Result<(), StartError> {
-    restart(short_id, pid)?;
-    for _ in 0..12 {
-        if try_agents().is_some_and(|agents| agents.iter().any(|agent| agent.session_id == session_id && agent.pid.is_some())) {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    // It restarted, Claude Code just hasn't listed it yet: not a failure, the next poll will show it.
-    Ok(())
-}
-
-/// Restart a running background session so it picks up new settings (`~/.claude/settings.json` is read when a
-/// Claude Code process starts): stop it, wait for the process to exit, `respawn` — the same id, name, flags and
-/// git worktree, the conversation goes on from where it was. A turn that was running is cut off.
-pub fn restart(short_id: &str, pid: Option<u32>) -> Result<(), StartError> {
-    stop(short_id);
-    if let Some(pid) = pid {
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while alive(pid) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(250));
-        }
-    }
-    respawn(short_id)
+    output_within(&mut claude(&home, &["respawn", short_id]), Duration::from_secs(60)).is_ok_and(|output| {
+        String::from_utf8_lossy(&output.stdout).lines().chain(String::from_utf8_lossy(&output.stderr).lines()).any(|line| line.trim().starts_with("restarted "))
+    })
 }
 
 /// Whether the login shell's environment sets any of these variables. Starts a shell the first time in an hour —
@@ -1013,31 +681,6 @@ pub fn alive(pid: u32) -> bool {
 pub fn stop(short_id: &str) {
     let home = dirs::home_dir().unwrap_or_default();
     let _ = output_within(&mut claude(&home, &["stop", short_id]), Duration::from_secs(30));
-}
-
-/// Launch with `--bg`; the short id is taken from the answer "backgrounded · <id> · <name>".
-pub fn run_background(cwd: &Path, args: &[&str]) -> Result<String, StartError> {
-    let output = output_within(&mut claude(cwd, args), START_LIMIT).map_err(|error| start_failure(&error))?;
-    let text = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    if text.contains("Workspace not trusted") {
-        return Err(StartError::NotTrusted);
-    }
-    text.lines()
-        .find_map(|line| {
-            let rest = line.trim().strip_prefix("backgrounded · ")?;
-            rest.split(" · ").next().map(str::to_string)
-        })
-        .ok_or_else(|| {
-            if not_installed(&text) {
-                return StartError::Failed(not_installed_message().to_string());
-            }
-            let first = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
-            StartError::Failed(tr!("sessions.claude_code_didn_t_start", first = first))
-        })
 }
 
 /// How much memory the process takes, in megabytes.
@@ -1284,44 +927,36 @@ mod activity_tests {
         let path = env.vars.iter().find(|(key, _)| key == "PATH").map(|(_, value)| value.clone()).unwrap_or_default();
         println!("claude: {}\nPATH: {path}", env.claude.display());
         assert!(env.claude.exists());
-        let plist = daemon_plist(&dirs::home_dir().unwrap());
-        assert!(plist.contains("<key>PATH</key>") && plist.contains("<string>daemon</string>"));
-    }
-
-    fn object(json: &str) -> serde_json::Map<String, serde_json::Value> {
-        serde_json::from_str(json).unwrap()
+        let launch = launch(launch_args(Start::Resume, "x", "y", "{}"));
+        assert_eq!(launch.program, env.claude, "the terminal runs claude itself, not a shell around it");
     }
 
     #[test]
-    fn a_restarted_job_drops_the_model_names_of_the_provider_it_left() {
-        // GLM → Claude: the settings no longer set the model variables, the job still remembers them.
-        let mut saved = object(
-            r#"{"ANTHROPIC_DEFAULT_SONNET_MODEL":"glm-5.4[1m]","ANTHROPIC_DEFAULT_HAIKU_MODEL":"glm-5.3-flash[1m]","CLAUDE_BG_SESSION_CREDENTIAL":"env-login"}"#,
+    fn a_session_starts_with_its_id_name_no_prompts_and_models() {
+        let id = "0f1e2d3c-0000-4000-8000-000000000000";
+        assert_eq!(
+            launch_args(Start::New, id, "maple-main", r#"{"a":1}"#),
+            ["--session-id", id, "-n", "maple-main", "--dangerously-skip-permissions", "--settings", r#"{"a":1}"#]
         );
-        assert!(reconcile_provider_env(&mut saved, &object("{}"), &[]));
-        assert_eq!(serde_json::Value::Object(saved), serde_json::json!({"CLAUDE_BG_SESSION_CREDENTIAL": "env-login"}));
+        assert_eq!(launch_args(Start::Resume, id, "maple-main", "/x/glm-session.json")[..2], ["--resume", id]);
     }
 
     #[test]
-    fn a_restarted_job_takes_the_current_value_from_the_settings_then_from_the_shell() {
-        let mut saved = object(
-            r#"{"ANTHROPIC_DEFAULT_SONNET_MODEL":"glm-5.2[1m]","ANTHROPIC_DEFAULT_OPUS_MODEL":"old","ANTHROPIC_DEFAULT_HAIKU_MODEL":"same","CLAUDE_BG_SESSION_CREDENTIAL":"env-login"}"#,
-        );
-        let settings = object(r#"{"ANTHROPIC_DEFAULT_SONNET_MODEL":"glm-5.4[1m]","ANTHROPIC_DEFAULT_HAIKU_MODEL":"same"}"#);
-        let login = [("ANTHROPIC_DEFAULT_OPUS_MODEL".to_string(), "from-shell".to_string())];
-        assert!(reconcile_provider_env(&mut saved, &settings, &login));
-        assert_eq!(saved["ANTHROPIC_DEFAULT_SONNET_MODEL"], "glm-5.4[1m]", "the settings win");
-        assert_eq!(saved["ANTHROPIC_DEFAULT_OPUS_MODEL"], "from-shell");
-        assert_eq!(saved["CLAUDE_BG_SESSION_CREDENTIAL"], "env-login", "not a provider setting");
-        // Nothing left to change: the file isn't rewritten.
-        assert!(!reconcile_provider_env(&mut saved, &settings, &login));
-    }
-
-    #[test]
-    fn a_job_without_saved_provider_variables_is_left_alone() {
-        let mut saved = object(r#"{"CLAUDE_BG_SESSION_CREDENTIAL":"env-login"}"#);
-        assert!(!reconcile_provider_env(&mut saved, &object(r#"{"ANTHROPIC_DEFAULT_SONNET_MODEL":"glm-5.4[1m]"}"#), &[]));
-        assert_eq!(saved.len(), 1, "variables the job never had are not added: the settings reach it at start");
+    fn the_registry_lists_every_running_claude_as_a_session() {
+        let (pid, live) = parse_live(
+            br#"{"pid":42,"sessionId":"s1","cwd":"/p/maple","kind":"interactive","status":"busy","name":"maple-main","procStart":"t"}"#,
+        )
+        .unwrap();
+        let (bg_pid, bg) = parse_live(br#"{"pid":7,"sessionId":"s2","kind":"bg","status":"idle"}"#).unwrap();
+        let agents = agents_from_live(&HashMap::from([(pid, live), (bg_pid, bg)]));
+        assert_eq!(agents.len(), 2);
+        let ours = agents.iter().find(|agent| agent.pid == Some(42)).unwrap();
+        assert_eq!((ours.session_id.as_str(), ours.kind.as_str()), ("s1", "interactive"));
+        assert_eq!(ours.activity(), Activity::Working);
+        assert_eq!(ours.cwd.as_deref(), Some(Path::new("/p/maple")));
+        let other = agents.iter().find(|agent| agent.pid == Some(7)).unwrap();
+        assert!(other.is_background(), "a background session from Pult 0.2 or elsewhere");
+        assert_eq!(other.activity(), Activity::Ready);
     }
 
     #[test]
@@ -1363,52 +998,8 @@ mod activity_tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    #[test]
-    fn the_models_flag_of_a_job_is_swapped_and_the_users_own_settings_left_alone() {
-        let dir = std::env::temp_dir().join(format!("pult-flags-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("state.json");
-        let glm = "/u/Library/Application Support/pult/glm-session.json";
-        let write = |flags: serde_json::Value| fs::write(&path, serde_json::json!({"cwd": "/x", "respawnFlags": flags}).to_string()).unwrap();
-        let flags = || -> Vec<String> {
-            let state: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-            state["respawnFlags"].as_array().unwrap().iter().map(|flag| flag.as_str().unwrap().to_string()).collect()
-        };
-        // Pult's shared-checkout flag becomes the GLM file, and back.
-        write(serde_json::json!([SKIP_PERMISSIONS, "--settings", SHARED_CHECKOUT[1]]));
-        assert!(replace_settings_flag(&path, glm, true));
-        assert_eq!(flags(), vec![SKIP_PERMISSIONS, "--settings", glm]);
-        assert!(!replace_settings_flag(&path, glm, true), "nothing to change");
-        assert!(replace_settings_flag(&path, SHARED_CHECKOUT[1], false));
-        assert_eq!(flags(), vec![SKIP_PERMISSIONS, "--settings", SHARED_CHECKOUT[1]]);
-        // A job without the flag gets one only when asked to.
-        write(serde_json::json!([SKIP_PERMISSIONS]));
-        assert!(!replace_settings_flag(&path, glm, false));
-        assert!(replace_settings_flag(&path, glm, true));
-        assert_eq!(flags(), vec![SKIP_PERMISSIONS, "--settings", glm]);
-        // The user's own --settings is never replaced.
-        write(serde_json::json!(["--settings", "/mine.json"]));
-        assert!(!replace_settings_flag(&path, glm, true));
-        assert_eq!(flags(), vec!["--settings", "/mine.json"]);
-    }
-
     /// A real clone of an existing session: `PULT_CLONE_DIR=<trusted folder> PULT_CLONE_SOURCE=<session id>
     /// cargo test live_clone -- --ignored --nocapture`. Starts the copy in the background and stops it again.
-    #[test]
-    #[ignore]
-    fn live_clone() {
-        let dir = PathBuf::from(std::env::var("PULT_CLONE_DIR").unwrap());
-        let source = std::env::var("PULT_CLONE_SOURCE").unwrap();
-        let copy = clone_session(&dir, &source, "pult-clone-check", SHARED_CHECKOUT[1]).unwrap();
-        println!("copy: {copy}");
-        assert_ne!(copy, source);
-        assert!(has_transcript(&dir, &copy));
-        let agent = agents().into_iter().find(|agent| agent.session_id == copy).expect("listed");
-        assert_eq!(agent.name.as_deref(), Some("pult-clone-check"));
-        stop(agent.id.as_deref().unwrap());
-    }
-
     #[test]
     fn the_registry_is_fresher_than_the_list() {
         let live = |status: &str| Live {
@@ -1417,6 +1008,8 @@ mod activity_tests {
             waiting_for: Some("input needed".into()),
             name: Some("fresh".into()),
             proc_start: String::new(),
+            kind: "interactive".into(),
+            cwd: None,
         };
         // The list still says the turn is done; the process says it began another.
         let mut agent = Agent { pid: Some(5), status: Some("idle".into()), state: Some("done".into()), ..Agent::default() };
@@ -1438,23 +1031,31 @@ mod activity_tests {
 
     /// This Mac's real registry against the real list: `cargo test live_registry -- --ignored --nocapture`.
     #[test]
-    #[ignore]
-    fn live_registry() {
-        let live = live_sessions();
-        let agents = try_agents().expect("the supervisor answered");
-        for agent in agents.iter().filter(|agent| agent.pid.is_some()) {
-            let record = live.get(&agent.pid.unwrap()).expect("every listed process has a registry file");
-            assert_eq!(record.session_id, agent.session_id, "the same session");
-            let mut copy = agent.clone();
-            copy.apply_live(record);
-            println!("{:?} list {:?}/{:?} → live {:?}, activity {:?}", agent.name, agent.status, agent.state, copy.status, copy.activity());
-            assert_eq!(copy.activity(), agent.activity(), "at rest the registry agrees with the list");
-        }
-        let started = std::time::Instant::now();
-        for _ in 0..100 {
-            let _ = live_sessions();
-        }
-        println!("100 registry reads: {} ms", started.elapsed().as_millis());
+    fn the_background_sessions_of_pult_0_2_that_were_alive_move_in() {
+        let dir = std::env::temp_dir().join(format!("pult-jobs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let job = |short: &str, session: &str, state: &str, updated: &str| {
+            let path = dir.join("jobs").join(short);
+            fs::create_dir_all(&path).unwrap();
+            let state = serde_json::json!({"sessionId": session, "daemonShort": short, "state": state, "updatedAt": updated});
+            fs::write(path.join("state.json"), state.to_string()).unwrap();
+        };
+        job("aaaa1111", "s-working", "working", "2026-11-28T10:00:00Z");
+        job("bbbb2222", "s-idle", "done", "2026-11-28T10:00:00Z");
+        job("cccc3333", "s-paused", "stopped", "2026-11-28T10:00:00Z");
+        // An older job of the same session lost to a newer, stopped one.
+        job("dddd4444", "s-again", "working", "2026-11-27T10:00:00Z");
+        job("eeee5555", "s-again", "stopped", "2026-11-28T10:00:00Z");
+        job("ffff6666", "s-not-pinned", "working", "2026-11-28T10:00:00Z");
+        let pinned: Vec<(String, String)> = ["s-working", "s-idle", "s-paused", "s-again", "s-none"]
+            .iter()
+            .map(|session| (format!("P-{session}"), session.to_string()))
+            .collect();
+        let jobs = background_jobs(&dir, &pinned);
+        let found: Vec<(&str, bool, &str)> = jobs.iter().map(|(moved, short)| (moved.session.as_str(), moved.busy, short.as_str())).collect();
+        assert_eq!(found, [("s-working", true, "aaaa1111"), ("s-idle", false, "bbbb2222")]);
+        assert_eq!(jobs[0].0.id, "P-s-working");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1464,16 +1065,6 @@ mod activity_tests {
         assert!(agent("stopped", None).is_stopped());
         assert!(!agent("blocked", None).is_stopped(), "unloaded when idle is alive");
         assert!(!agent("done", Some(5)).is_stopped());
-    }
-
-    #[test]
-    fn agents_survive_an_unreadable_entry() {
-        let out = br#"[{"id":"a1","sessionId":"s1","pid":12,"state":"running"},{"id":"a2","sessionId":"s2","pid":"oops"}]"#;
-        let agents = parse_agents(out).unwrap();
-        assert_eq!(agents.len(), 1);
-        assert_eq!(agents[0].session_id, "s1");
-        assert!(parse_agents(b"Error: supervisor not running").is_none(), "no list is not an empty list");
-        assert_eq!(parse_agents(b"[]").unwrap().len(), 0);
     }
 
     fn agent(status: &str, state: &str) -> Agent {

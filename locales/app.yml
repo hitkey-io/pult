@@ -488,39 +488,12 @@ rename:
     ru: "Закройте эти сессии там — одну сессию нельзя переносить, пока она открыта."
 
 sessions:
-  folder_not_trusted:
-    en: "Claude Code doesn’t trust this folder yet: open a session in it once."
-    ru: "Claude Code ещё не доверяет этой папке: откройте в ней сессию один раз."
   no_conversation_to_copy:
     en: "There is no conversation to copy yet."
     ru: "Переписки для копии пока нет."
   couldn_t_copy_conversation:
     en: "Couldn’t copy the conversation: %{error}"
     ru: "Не удалось скопировать переписку: %{error}"
-  claude_code_not_found_install:
-    en: "Claude Code not found. Install it and sign in, then try again."
-    ru: "Claude Code не найден. Установите его и войдите в аккаунт, потом повторите."
-  claude_code_didn_t_respond:
-    en: "Claude Code didn’t respond within a minute. Check that Claude Code is installed and you’re signed in, then try again."
-    ru: "Claude Code не ответил за минуту. Проверьте, что Claude Code установлен и вы вошли в аккаунт, и повторите."
-  couldn_t_start_claude_code:
-    en: "Couldn’t start Claude Code: %{error}."
-    ru: "Не удалось запустить Claude Code: %{error}."
-  claude_code_didn_t_return:
-    en: "Claude Code didn’t return the new session’s id."
-    ru: "Claude Code не вернул id новой сессии"
-  claude_code_didn_t_restart:
-    en: "Claude Code didn’t restart the session: %{first}"
-    ru: "Claude Code не поднял сессию: %{first}"
-  couldn_t_update_session_s:
-    en: "Couldn’t update the session’s flags: %{error}"
-    ru: "Не удалось поправить флаги сессии: %{error}"
-  no_respawnflags:
-    en: "no respawnFlags"
-    ru: "нет respawnFlags"
-  claude_code_didn_t_start:
-    en: "Claude Code didn’t start the session: %{first}"
-    ru: "Claude Code не запустил сессию: %{first}"
   just_now:
     en: "just now"
     ru: "сейчас"
@@ -539,9 +512,6 @@ sessions:
   number_mb:
     en: "%{number} MB"
     ru: "%{number} МБ"
-  started_but_not_listed:
-    en: "Claude Code reported the session as started but doesn’t show it among its sessions. Try again; if it repeats, run “claude agents --all” in a terminal to see what Claude Code knows about it."
-    ru: "Claude Code ответил, что сессия запущена, но не показывает её среди своих сессий. Повторите; если повторится — выполните в терминале «claude agents --all», чтобы увидеть, что Claude Code о ней знает."
 
 settings:
   not_chosen:
@@ -1004,12 +974,6 @@ workspace:
   choose_folder:
     en: "Choose Folder…"
     ru: "Выбрать папку…"
-  session_stopped_with_error:
-    en: "The session stopped with an error"
-    ru: "Сессия остановилась с ошибкой"
-  session_failed_no_reason:
-    en: "Claude Code stopped this session and didn’t say why. Try again, or start a new session if it keeps failing."
-    ru: "Claude Code остановил эту сессию и не сообщил почему. Повторите или, если повторяется, начните новую сессию."
   device_silent_session_may_run:
     en: "Last heard from “%{device}” %{ago}: the session may still be running there. Continue here only if it is closed there, or if you are sure."
     ru: "Последняя связь с «%{device}» — %{ago}: сессия, возможно, ещё работает там. Продолжайте здесь, только если там она закрыта или вы в этом уверены."
@@ -1131,21 +1095,12 @@ workspace:
   name_restarted:
     en: "“%{name}” restarted, the conversation goes on."
     ru: "«%{name}» перезапущена, переписка продолжается."
-  restart_name_without_prompts:
-    en: "Restart “%{name}” without prompts?"
-    ru: "Перезапустить «%{name}» без вопросов?"
   claude_is_working_right_now_2:
     en: "Claude is working right now — the current turn will stop. The conversation is kept."
     ru: "Claude сейчас работает — текущий ход оборвётся. Переписка сохранится."
   restart:
     en: "Restart"
     ru: "Перезапустить"
-  session_restarted_without_permission_prompts:
-    en: "Session restarted without permission prompts."
-    ru: "Сессия перезапущена без вопросов о разрешениях."
-  claude_code_doesn_t_trust:
-    en: "Claude Code doesn’t trust this folder yet. Click “Continue” — Claude will ask in the terminal."
-    ru: "Claude Code ещё не доверяет этой папке. Нажмите «Продолжить» — Claude спросит в терминале."
   continue_here:
     en: "Continue here"
     ru: "Продолжить здесь"
@@ -1331,6 +1286,46 @@ workspace:
   name_keeps_one_pinned_claude:
     en: "“%{name}” keeps one pinned Claude Code session. It reopens on its own after a restart."
     ru: "За «%{name}» закрепляется одна сессия Claude Code. После перезапуска она откроется сама."
+  session_ended:
+    en: "Session ended"
+    ru: "Сессия завершилась"
+  session_ended_last_line:
+    en: "Claude Code closed by itself. The last thing it wrote: %{line}"
+    ru: "Claude Code закрылся сам. Последнее, что он написал: %{line}"
+  session_ended_no_line:
+    en: "Claude Code closed by itself. Try again to pick it up where it left off, or start a new session."
+    ru: "Claude Code закрылся сам. «Повторить» поднимет сессию с того же места, «Новая сессия» начнёт другую."
+  terminal_couldn_t_start:
+    en: "Pult couldn’t start a terminal for the session. Try again."
+    ru: "Пульт не смог запустить терминал для сессии. Повторите."
+  process_row:
+    en: "Process"
+    ru: "Процесс"
+  process_in_pult:
+    en: "in Pult"
+    ru: "в Пульте"
+  process_elsewhere:
+    en: "in another window"
+    ru: "в другом окне"
+  continue_cut_off_turn:
+    en: "Continue from where you stopped: the previous turn was cut off."
+    ru: "Продолжи с того места, где остановился: предыдущий ход прервался."
+  turn_continued:
+    en: "The turn in “%{name}” was cut off — continuing it"
+    ru: "Ход в «%{name}» был прерван — продолжаю"
+  turn_cut_off:
+    en: "cut off — continuing"
+    ru: "прерван — продолжаю"
+  moved_in_sessions:
+    one:
+      en: "Sessions now run inside Pult: macOS permissions go to Pult. %{count} session moved in, the conversation is in place."
+      ru: "Сессии теперь работают внутри Пульта: разрешения macOS выдаются «Пульту». %{count} сессия перенесена, переписка на месте."
+    few:
+      en: "Sessions now run inside Pult: macOS permissions go to Pult. %{count} sessions moved in, the conversations are in place."
+      ru: "Сессии теперь работают внутри Пульта: разрешения macOS выдаются «Пульту». %{count} сессии перенесены, переписка на месте."
+    many:
+      en: "Sessions now run inside Pult: macOS permissions go to Pult. %{count} sessions moved in, the conversations are in place."
+      ru: "Сессии теперь работают внутри Пульта: разрешения macOS выдаются «Пульту». %{count} сессий перенесены, переписка на месте."
   session_is_starting:
     en: "Session is starting"
     ru: "Сессия запускается"
@@ -1418,24 +1413,12 @@ workspace:
   activity:
     en: "Activity"
     ru: "Активность"
-  memory:
-    en: "Memory"
-    ru: "Память"
   permissions:
     en: "Permissions"
     ru: "Разрешения"
   no_prompts:
     en: "No prompts"
     ru: "Без вопросов"
-  asks:
-    en: "Asks"
-    ru: "Спрашивает"
-  restart_without_prompts:
-    en: "Don’t ask"
-    ru: "Не спрашивать"
-  claude_will_stop_asking_permission:
-    en: "Restarts the session; Claude stops asking permission for commands and file edits"
-    ru: "Сессия перезапустится, и Claude перестанет спрашивать разрешение на команды и правки файлов"
   copy_session_id:
     en: "Copy session ID"
     ru: "Скопировать ID сессии"
@@ -1980,3 +1963,53 @@ lsp:
   io_failed:
     en: "Couldn’t write the file: %{line}"
     ru: "Не удалось записать файл: %{line}"
+exit:
+  sessions_working:
+    one:
+      en: "%{count} session is working"
+      ru: "%{count} сессия работает"
+    few:
+      en: "%{count} sessions are working"
+      ru: "%{count} сессии работают"
+    many:
+      en: "%{count} sessions are working"
+      ru: "%{count} сессий работают"
+  ask_quit:
+    en: "%{names} are still answering. If you quit now, their turns are cut off — after the next launch Pult starts the sessions again and asks them to go on."
+    ru: "%{names} ещё отвечают. Если выйти сейчас, их ходы оборвутся — после запуска Пульт поднимет сессии и сам попросит продолжить."
+  ask_quit_one:
+    en: "%{names} is still answering. If you quit now, its turn is cut off — after the next launch Pult starts the session again and asks it to go on."
+    ru: "%{names} ещё отвечает. Если выйти сейчас, ход оборвётся — после запуска Пульт поднимет сессию и сам попросит продолжить."
+  ask_update_one:
+    en: "%{names} is still answering. If you update now, its turn is cut off — after the update Pult starts the session again and asks it to go on."
+    ru: "%{names} ещё отвечает. Если обновить сейчас, ход оборвётся — после обновления Пульт поднимет сессию и сам попросит продолжить."
+  ask_update:
+    en: "%{names} are still answering. If you update now, their turns are cut off — after the update Pult starts the sessions again and asks them to go on."
+    ru: "%{names} ещё отвечают. Если обновить сейчас, их ходы оборвутся — после обновления Пульт поднимет сессии и сам попросит продолжить."
+  waiting_name:
+    en: "%{name} (waiting for you)"
+    ru: "%{name} (ждёт решения)"
+  quit_now:
+    en: "Quit Now"
+    ru: "Выйти сейчас"
+  quit_when_done:
+    en: "Quit When Done"
+    ru: "Выйти, когда закончат"
+  update_now:
+    en: "Update Now"
+    ru: "Обновить сейчас"
+  update_when_done:
+    en: "Update When Done"
+    ru: "Обновить, когда закончат"
+  waiting_title_quit:
+    en: "Pult will quit when the sessions are done"
+    ru: "Выйду, когда сессии закончат"
+  waiting_title_update:
+    en: "Pult will update when the sessions are done"
+    ru: "Обновлюсь, когда сессии закончат"
+  left:
+    en: "%{left} of %{total} still answering: %{names}"
+    ru: "Осталось %{left} из %{total}: %{names}"
+  leaving:
+    en: "Closing the sessions…"
+    ru: "Закрываю сессии…"
