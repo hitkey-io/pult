@@ -1,9 +1,12 @@
 {
-  "version": "0.2.5",
-  "sha256": "705984c7fbba51cb45dce6f644cf30f180cbb29a055d55ad243fe1f75d0cada9",
-  "size": 15962038,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.2.5/Pult-0.2.5.dmg",
+  "version": "0.3.0",
+  "sha256": "b61becdb81f9713099d1ecd2bac50a94b7eaa92800fc1766e8611df20f09bb29",
+  "size": 15981772,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.3.0/Pult-0.3.0.dmg",
   "notes": [
-    "Settings → Languages: the automatic session restart after installing or removing a language no longer fails with “Couldn’t start the session” or leaves a stray copy of the session behind."
+    "Sessions now run inside Pult, in each project's terminal, instead of in the background under Claude Code. macOS permissions (files, App Management and others) are granted to Pult, not to a new Claude Code binary after every Claude update.",
+    "Pult remembers which sessions were running: after it quits, crashes or updates, it starts them again with the same conversation, and a turn that was cut off is continued by itself.",
+    "Quitting or updating while sessions are answering asks first: quit now, or quit when they are done.",
+    "On the first launch the background sessions of earlier versions move into Pult; the conversations stay as they are."
   ]
 }
