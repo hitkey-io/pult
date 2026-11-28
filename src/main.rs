@@ -11,6 +11,7 @@ mod exit;
 mod journal;
 mod lsp;
 mod migrate;
+mod privacy;
 mod models;
 mod presence;
 mod program_status;
@@ -206,22 +207,6 @@ fn raise_open_file_limit() {
     }
 }
 
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    fn CGPreflightScreenCaptureAccess() -> bool;
-    fn CGRequestScreenCaptureAccess() -> bool;
-}
-
-/// Ask macOS for screen recording, unless Pult already has it.
-fn ask_screen_capture() {
-    // SAFETY: both functions take nothing and only return whether access is granted.
-    unsafe {
-        if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess();
-        }
-    }
-}
-
 fn choose_frame_source() {
     let forced = dirs::data_dir()
         .and_then(|dir| std::fs::read_to_string(dir.join("pult").join("frame-source")).ok())
@@ -367,15 +352,6 @@ fn main() {
             install_menus(cx);
 
             open_main(cx);
-            // Sessions run as Pult's children, so macOS asks Pult for screen recording (screenshots, screen
-            // sharing from a session). Asking puts Pult in Settings → Privacy → Screen Recording at once: the person only
-            // turns it on there, instead of looking for the program. The system shows its window once; later calls
-            // only answer.
-            cx.spawn(async |cx| {
-                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
-                cx.update(|_| ask_screen_capture());
-            })
-            .detach();
             // Check the settings look without clicks: see `settings::start_page`.
             if std::env::var_os("PULT_SETTINGS_PAGE").is_some()
                 && let Some(workspace) = cx.try_global::<MainWorkspace>().and_then(|main| main.0.upgrade())

@@ -694,6 +694,21 @@ settings:
     en: "Sync"
     ru: "Синхронизация"
 
+  screen_capture:
+    ru: Запись экрана
+    en: Screen recording
+  screen_capture_on:
+    ru: Программы в сессиях могут снимать экран.
+    en: Programs in sessions can record the screen.
+  screen_capture_off:
+    ru: Не разрешена. macOS сама не добавляет Пульт в список — откройте настройки, перетащите Пульт из Finder в список «Запись экрана» и включите.
+    en: Not allowed. macOS doesn't add Pult to the list by itself — open Settings, drag Pult from Finder into the Screen Recording list and turn it on.
+  screen_capture_allowed:
+    ru: Разрешена
+    en: Allowed
+  screen_capture_open:
+    ru: Открыть настройки…
+    en: Open Settings…
 sync:
   couldn_t_write_path_error:
     en: "Couldn’t write %{path}: %{error}"

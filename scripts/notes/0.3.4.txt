@@ -1,0 +1,2 @@
+Settings → General shows whether programs in sessions may record the screen; "Open Settings…" opens the right page and shows Pult in Finder to drag into the list (macOS no longer adds apps there by itself)
+Pult no longer asks for screen recording at every launch

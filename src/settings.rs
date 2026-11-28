@@ -259,6 +259,47 @@ impl SettingsView {
                 ),
         )
         .group(self.updates(cx))
+        .group(Self::screen_capture())
+    }
+
+    /// "Screen recording": whether programs in sessions may record the screen; macOS doesn't list Pult by itself,
+    /// so the button opens the page and shows Pult in Finder.
+    fn screen_capture() -> SettingGroup {
+        let allowed = crate::privacy::screen_capture_allowed();
+        SettingGroup::new().item(SettingItem::render(move |_, _, cx| {
+            let theme = cx.theme();
+            h_flex()
+                .w_full()
+                .justify_between()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Label::new(t("settings.screen_capture")).text_sm())
+                        .child(div().text_sm().text_color(theme.muted_foreground).child(if allowed {
+                            t("settings.screen_capture_on")
+                        } else {
+                            t("settings.screen_capture_off")
+                        })),
+                )
+                .child(if allowed {
+                    h_flex()
+                        .flex_shrink_0()
+                        .gap_1()
+                        .text_sm()
+                        .child(Icon::new(AssetIcon::Check).small().text_color(theme.success))
+                        .child(t("settings.screen_capture_allowed"))
+                        .into_any_element()
+                } else {
+                    Button::new("screen-capture-open")
+                        .outline()
+                        .flex_shrink_0()
+                        .label(t("settings.screen_capture_open"))
+                        .on_click(|_, _, _| crate::privacy::open_screen_capture_settings())
+                        .into_any_element()
+                })
+        }))
     }
 
     /// "Updates": the version and its status, "Check" / "Update…", automatic checks.
