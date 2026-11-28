@@ -10,11 +10,12 @@ use std::{
     time::Duration,
 };
 
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{
     ActiveTheme as _, Collapsible, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, Theme, ThemeMode,
     TitleBar, WindowExt as _,
     accordion::Accordion,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    button::{Button, ButtonGroup, ButtonVariant, ButtonVariants as _},
     h_flex,
     kbd::Kbd,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -124,13 +125,8 @@ pub struct Workspace {
     /// When the server was last asked for updates during a move.
     pulled_for_move: Option<std::time::Instant>,
 
-    /// Who Claude Code talks to (read from its settings), whether a GLM key is saved and the model GLM gets by default:
-    /// for the chip in the title bar — cached, it is drawn every frame.
-    provider: crate::models::Provider,
-    /// A switch asked for from Settings (a separate window, no access to this one): the main window starts it.
-    pending_provider: Option<crate::models::Provider>,
+    /// GLM is connected (a key is saved): a project can be moved to it. Cached, the session panel draws it every frame.
     glm_key: bool,
-    glm_main: String,
 
     /// The running `claude` processes, Pult's and others', from the live registry (`sessions::agents_from_live`).
     agents: Vec<Agent>,
@@ -282,10 +278,7 @@ impl Workspace {
             notices: Vec::new(),
             releasing: HashMap::new(),
             pulled_for_move: None,
-            provider: crate::models::Provider::Claude,
-            pending_provider: None,
             glm_key: false,
-            glm_main: String::new(),
             agents: Vec::new(),
             agents_loaded: false,
             polling: false,
@@ -428,6 +421,11 @@ impl Workspace {
         crate::models::adopt_helper_key(&crate::sync::Paths::real());
         // Before 0.2.0 GLM was switched on for everything in `~/.claude/settings.json`: now it is per project.
         crate::models::migrate_global(&crate::sync::Paths::real());
+        // Since 0.3.1 a project without a choice of its own is on Claude: the ones that followed "GLM by default" keep GLM.
+        if crate::models::take_default_glm(&crate::sync::Paths::real()) {
+            this.store.set_providers(crate::models::provider_key(crate::models::Provider::Glm), false);
+            this.reload();
+        }
         this.refresh_models();
         this
     }
@@ -1076,31 +1074,18 @@ impl Workspace {
     /// Reread who Claude Code talks to and what is saved for GLM (a few small files).
     pub(crate) fn refresh_models(&mut self) {
         let paths = crate::sync::Paths::real();
-        let config = crate::models::load(&paths);
-        self.provider = if config.default_glm { crate::models::Provider::Glm } else { crate::models::Provider::Claude };
-        self.glm_key = config.has_key();
-        self.glm_main = config.main;
+        self.glm_key = crate::models::load(&paths).has_key();
     }
 
-    pub(crate) fn provider(&self) -> crate::models::Provider {
-        self.provider
-    }
-
-    /// The models a project's sessions use: its own choice, else Pult's default.
+    /// The models a project's sessions use: its own choice, else Claude.
     pub(crate) fn provider_of(&self, project: &Project) -> crate::models::Provider {
-        project.provider().and_then(crate::models::provider_from_key).unwrap_or(self.provider)
+        project.provider().and_then(crate::models::provider_from_key).unwrap_or(crate::models::Provider::Claude)
     }
 
     /// The `--settings` value a session of this project is started with. Without a GLM key a GLM project can't
     /// start: the error says where to add it.
     fn models_flag(&self, project: &Project) -> Result<String, String> {
         crate::models::session_flag(&crate::sync::Paths::real(), self.provider_of(project)).map_err(|_| t("models.need_key").to_string())
-    }
-
-    /// Asked for from Settings: the switch runs in the main window at its next frame.
-    pub(crate) fn request_provider(&mut self, to: crate::models::Provider, cx: &mut Context<Self>) {
-        self.pending_provider = Some(to);
-        cx.notify();
     }
 
     fn use_claude(&mut self, _: &UseClaude, window: &mut Window, cx: &mut Context<Self>) {
@@ -1144,7 +1129,7 @@ impl Workspace {
         }
         let running = self.runs_here(id) && !self.is_paused(&project);
         let working = running && matches!(self.activity(&project), Some(Activity::Working | Activity::Waiting));
-        let name = crate::switch::provider_name(to);
+        let name = crate::models::provider_name(to);
         if working && !confirmed {
             let workspace = cx.entity().downgrade();
             let id = id.to_string();
@@ -1185,63 +1170,43 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Settings → Models: every project moves to `to`, and new projects get it too. Running sessions restart
-    /// (`switch`), stopped ones come back on `to` when they are continued.
-    pub(crate) fn use_provider_everywhere(&mut self, to: crate::models::Provider, window: &mut Window, cx: &mut Context<Self>) {
-        self.refresh_models();
-        if to == crate::models::Provider::Glm && !self.glm_key {
-            self.open_settings_at(Some(crate::settings::MODELS_PAGE), cx);
-            window.push_notification(t("models.need_key"), cx);
-            return;
+    /// Settings → Models → "Disconnect GLM…": every project on GLM goes back to Claude (running sessions restart on
+    /// it), then the key is forgotten. The names of the projects that moved.
+    pub(crate) fn disconnect_glm(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let moved: Vec<(String, String)> = self
+            .projects
+            .iter()
+            .filter(|project| self.provider_of(project) == crate::models::Provider::Glm)
+            .map(|project| (project.id().to_string(), project.title()))
+            .collect();
+        for (id, _) in &moved {
+            self.store.set_provider(id, crate::models::provider_key(crate::models::Provider::Claude));
         }
-        let paths = crate::sync::Paths::real();
-        match crate::switch::prepare(&paths, to) {
-            Ok(_) => {}
-            Err(reason) => {
-                window.push_notification(tr!("models.write_failed", reason = reason), cx);
-                return;
-            }
-        };
-        let targets = self.model_targets();
-        self.models_everywhere(to);
-        self.refresh_models();
-        if targets.is_empty() {
-            window.push_notification(tr!("models.done", to = crate::switch::provider_name(to)), cx);
-        } else {
-            crate::switch::start(cx.entity().downgrade(), to, targets, window, cx);
-        }
-        cx.notify();
-    }
-
-    /// Every project's choice becomes `to`: a stopped session comes back on it when it is continued (the flags are
-    /// built at every start).
-    fn models_everywhere(&mut self, to: crate::models::Provider) {
-        self.store.set_providers(crate::models::provider_key(to), true);
         self.reload();
+        for (id, _) in &moved {
+            if self.runs_here(id) && self.project(id).is_some_and(|project| !self.is_paused(project)) {
+                self.relaunch(id, cx).detach();
+            }
+        }
+        crate::models::disconnect(&crate::sync::Paths::real())?;
+        self.refresh_models();
+        let notice = if moved.is_empty() {
+            t("models.disconnected").to_string()
+        } else {
+            tr!("models.disconnected_moved", names = moved.iter().map(|(_, name)| format!("«{name}»")).collect::<Vec<_>>().join(", "))
+        };
+        self.notices.push(notice.into());
+        cx.notify();
+        Ok(())
     }
 
-    /// The sessions running in Pult: what a switch of models restarts.
-    fn model_targets(&self) -> Vec<crate::switch::Target> {
+    /// The projects on GLM (Settings → Models lists them).
+    pub(crate) fn glm_projects(&self) -> Vec<String> {
         self.projects
             .iter()
-            .filter(|project| self.can_restart(project))
-            .map(|project| crate::switch::Target {
-                id: project.id().to_string(),
-                name: project.name().to_string(),
-                working: self.activity(project) != Some(Activity::Ready),
-            })
+            .filter(|project| self.provider_of(project) == crate::models::Provider::Glm)
+            .map(Project::title)
             .collect()
-    }
-
-    /// Restart the given projects' sessions (a switch of models): each resolves to whether it was started again.
-    pub(crate) fn relaunch_all(&mut self, ids: &[String], cx: &mut Context<Self>) -> Vec<gpui_kit::Task<bool>> {
-        ids.iter().map(|id| self.relaunch(id, cx)).collect()
-    }
-
-    /// The switch of models is over: the chip shows the new choice.
-    pub(crate) fn models_switched(&mut self, cx: &mut Context<Self>) {
-        self.refresh_models();
-        cx.notify();
     }
 
     fn rename_project(&mut self, _: &RenameProject, window: &mut Window, cx: &mut Context<Self>) {
@@ -1652,19 +1617,26 @@ impl Workspace {
         self.dropped.remove(id);
         self.paused.remove(id);
         self.resumed.insert(id.to_string());
-        let args = sessions::launch_args(start, session, &project.session_name(), &flag);
+        let mut args = sessions::launch_args(start, session, &project.session_name(), &flag, None);
+        let provider = self.provider_of(&project);
         let (id, folder, session) = (id.to_string(), project.path().to_path_buf(), session.to_string());
         cx.spawn(async move |this, cx| {
             // A session that went on in a worktree of the project (`.claude/worktrees/<task>`, Pult 0.2 and older)
             // starts there: Claude Code looks for the conversation in the folder it starts in.
             let (cwd, launch) = cx
                 .background_spawn(async move {
-                    let cwd = match start {
-                        sessions::Start::Resume => sessions::transcript_path(&folder, &session)
-                            .and_then(|transcript| crate::code::last_cwd(&transcript))
-                            .filter(|cwd| cwd.starts_with(&folder)),
+                    let transcript = match start {
+                        sessions::Start::Resume => sessions::transcript_path(&folder, &session),
                         sessions::Start::New => None,
                     };
+                    let cwd = transcript
+                        .as_deref()
+                        .and_then(crate::code::last_cwd)
+                        .filter(|cwd| cwd.starts_with(&folder));
+                    let last = transcript.as_deref().and_then(sessions::last_requested_model);
+                    if let Some(model) = sessions::model_override(last.as_deref(), provider, sessions::chosen_model().as_deref()) {
+                        args.extend(["--model".to_string(), model]);
+                    }
                     (cwd.unwrap_or(folder), sessions::launch(args))
                 })
                 .await;
@@ -2646,7 +2618,14 @@ impl Workspace {
         dialogs::open_palette(
             cx.entity().downgrade(),
             projects,
-            dialogs::CurrentCommands { pause, restart, rename, subproject, clone, provider: self.provider },
+            dialogs::CurrentCommands {
+                pause,
+                restart,
+                rename,
+                subproject,
+                clone,
+                provider: self.current().map(|project| self.provider_of(project)).unwrap_or(crate::models::Provider::Claude),
+            },
             self.sidebar_open,
             self.info_open,
             window,
@@ -3206,10 +3185,6 @@ impl Workspace {
             t("workspace.choose_session")
         };
         let is_dark = cx.theme().is_dark();
-        let provider = current.map(|project| self.provider_of(project)).unwrap_or(self.provider);
-        let (glm_key, glm_main) = (self.glm_key, self.glm_main.clone());
-        let chip_name = crate::switch::provider_name(provider);
-        let chip_dot = if provider == crate::models::Provider::Glm { cx.theme().info } else { cx.theme().muted_foreground };
 
         TitleBar::new()
             .child(
@@ -3287,25 +3262,6 @@ impl Workspace {
                     .gap_1()
                     .pr_2()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        Button::new("models-chip")
-                            .outline()
-                            .small()
-                            .dropdown_caret(true)
-                            .tooltip(tr!("models.chip_tooltip", name = chip_name))
-                            .child(h_flex().gap_1p5().child(div().size_2().rounded_full().bg(chip_dot)).child(chip_name))
-                            .dropdown_menu(move |menu, _, _| {
-                                let glm_hint = if glm_key { glm_main.clone() } else { t("models.menu_key_needed").to_string() };
-                                menu.menu_element_with_check(provider == crate::models::Provider::Claude, Box::new(UseClaude), |_, cx| {
-                                    model_menu_row(t("models.claude"), t("models.menu_claude_hint").into(), cx)
-                                })
-                                .menu_element_with_check(provider == crate::models::Provider::Glm, Box::new(UseGlm), move |_, cx| {
-                                    model_menu_row(t("models.glm_option"), glm_hint.clone().into(), cx)
-                                })
-                                .separator()
-                                .menu(t("models.menu_configure"), Box::new(OpenModels))
-                            }),
-                    )
                     .child(
                         Button::new("search")
                             .outline()
@@ -3474,9 +3430,6 @@ impl Workspace {
                     menu.menu_with_disabled(pause, Box::new(TogglePause), !can_pause)
                         .menu_with_disabled(t("common.restart_session"), Box::new(RestartSession), !can_restart)
                         .menu_with_disabled(switch, Box::new(SwitchSession), missing)
-                        .separator()
-                        .menu_with_check(t("models.project_claude"), !glm, Box::new(UseClaude))
-                        .menu_with_check(t("models.project_glm"), glm, Box::new(UseGlm))
                         .separator()
                         .menu(t("common.copy_path"), Box::new(CopyPath))
                         .menu_with_disabled(t("common.show_in_finder"), Box::new(RevealInFinder), missing)
@@ -4275,6 +4228,62 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// The "Models" row of the session panel: the project's choice, Claude or GLM. A running session restarts on the
+    /// other one; a paused one (or one on another computer) gets it when it starts here.
+    fn render_models_row(&self, project: &Project, paused: bool, remote: bool, starting: bool, cx: &mut Context<Self>) -> AnyElement {
+        use crate::models::Provider;
+        let muted = cx.theme().muted_foreground;
+        let provider = self.provider_of(project);
+        let glm_key = self.glm_key;
+        let workspace = cx.entity().downgrade();
+        let id = project.id().to_string();
+        let group = ButtonGroup::new("session-models")
+            .outline()
+            .xsmall()
+            .disabled(starting)
+            .child(Button::new("session-models-claude").label(t("models.claude")).selected(provider == Provider::Claude))
+            .child(
+                Button::new("session-models-glm")
+                    .label(t("models.glm"))
+                    .selected(provider == Provider::Glm)
+                    .disabled(!glm_key && provider != Provider::Glm),
+            )
+            .on_click(move |selected: &Vec<usize>, window, cx| {
+                let to = if selected.contains(&1) { Provider::Glm } else { Provider::Claude };
+                let id = id.clone();
+                let _ = workspace.update(cx, |this, cx| this.switch_project_provider(&id, to, false, window, cx));
+            });
+        let note: Option<SharedString> = if starting {
+            Some(t("models.row_restarting").into())
+        } else if remote {
+            Some(t("models.row_remote").into())
+        } else if paused {
+            Some(t("models.row_paused").into())
+        } else {
+            None
+        };
+        v_flex()
+            .items_start()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(group)
+                    .when(starting, |this| this.child(Spinner::new().xsmall().color(muted))),
+            )
+            .when_some(note, |this, note| this.child(div().text_xs().text_color(muted).child(note)))
+            .when(!glm_key && provider != Provider::Glm, |this| {
+                this.child(
+                    Button::new("session-models-connect")
+                        .ghost()
+                        .xsmall()
+                        .label(t("models.row_connect"))
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenModels), cx)),
+                )
+            })
+            .into_any_element()
+    }
+
     fn render_bound(&self, project: &Project, session: &str, activity: Option<Activity>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, border, mono) = (theme.muted_foreground, theme.border, theme.mono_font_family.clone());
@@ -4377,6 +4386,7 @@ impl Workspace {
                                 .into_any_element(),
                         ))
                     })
+                    .child(row(t("models.row"), self.render_models_row(project, paused, remote, starting, cx)))
                     .child(row(t("workspace.process_row"), div().child(process).into_any_element()))
                     // Every start goes without permission prompts (the owner's decision): nothing to switch.
                     .child(row(t("workspace.permissions"), div().child(t("workspace.no_prompts")).into_any_element()))
@@ -5005,12 +5015,6 @@ impl Render for Workspace {
                 }
             });
         }
-        if let Some(to) = self.pending_provider.take() {
-            cx.defer_in(window, move |this, window, cx| {
-                window.activate_window();
-                this.use_provider_everywhere(to, window, cx);
-            });
-        }
         let placeholder = self.render_placeholder(cx);
         // A placeholder is in place of the terminal but focus stayed on it (it isn't on screen) — button commands
         // and keys then go nowhere. Focus the window.
@@ -5084,9 +5088,4 @@ impl Render for Workspace {
                     ),
             )
     }
-}
-
-/// A two-line row of the models menu: the name and, under it, what it means.
-fn model_menu_row(title: &'static str, hint: SharedString, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
-    v_flex().child(title).child(div().text_xs().text_color(cx.theme().muted_foreground).child(hint)).into_any_element()
 }

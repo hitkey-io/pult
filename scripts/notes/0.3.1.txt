@@ -1,0 +1,5 @@
+Sessions keep Claude Code's fullscreen view: the input line and the status no longer jump up and down
+A session moved from GLM to Claude (or back) answers with the project's models, not the ones of its last reply
+Models are chosen per project in the Session panel (Claude or GLM); the title bar chip and the "all projects" switch are gone
+Settings → Models only connects GLM: Claude is always there, GLM is added with its key and can be disconnected; new projects use Claude
+Pult asks macOS for screen recording at launch, so it is already listed in Settings → Privacy → Screen Recording: only the switch is left to turn on

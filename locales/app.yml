@@ -1658,39 +1658,12 @@ models:
   page:
     en: "Models"
     ru: "Модели"
-  chip_tooltip:
-    en: "This project’s models: %{name}. Change"
-    ru: "Модели этого проекта: %{name}. Сменить"
-  menu_label:
-    en: "Claude Code models"
-    ru: "Модели Claude Code"
   claude:
     en: "Claude"
     ru: "Claude"
   glm:
     en: "GLM"
     ru: "GLM"
-  glm_option:
-    en: "GLM (Z.ai)"
-    ru: "GLM (Z.ai)"
-  menu_claude_hint:
-    en: "Anthropic subscription, as usual"
-    ru: "Подписка Anthropic, как обычно"
-  menu_key_needed:
-    en: "Key needed"
-    ru: "Нужен ключ"
-  menu_configure:
-    en: "Configure models…"
-    ru: "Настроить модели…"
-  provider_title:
-    en: "All projects"
-    ru: "Все проекты"
-  status_claude:
-    en: "New projects use Claude. Choosing here moves every project; each one can also be switched on its own (its menu or the chip above)."
-    ru: "Новые проекты — на Claude. Выбор здесь переводит все проекты; каждый можно переключить и отдельно — в его меню или чипом вверху."
-  status_glm:
-    en: "New projects use GLM. Choosing here moves every project; each one can also be switched on its own (its menu or the chip above)."
-    ru: "Новые проекты — на GLM. Выбор здесь переводит все проекты; каждый можно переключить и отдельно — в его меню или чипом вверху."
   plan_title:
     en: "GLM plan"
     ru: "Тариф GLM"
@@ -1748,45 +1721,6 @@ models:
   need_key:
     en: "Enter a GLM key to switch to it."
     ru: "Введите ключ GLM, чтобы перейти на него."
-  ask_title_glm:
-    en: "Switch to GLM?"
-    ru: "Перейти на GLM?"
-  ask_title_claude:
-    en: "Switch back to Claude?"
-    ru: "Вернуться на Claude?"
-  ask_turns:
-    en: "Turns in progress: %{n}. They will be cut off, and the sessions will continue from the same place on %{to}."
-    ru: "Идущих ходов: %{n}. Они оборвутся, и сессии продолжатся с того же места уже на %{to}."
-  ask_restart:
-    en: "Sessions to restart: %{n}. Stopped ones pick up the new settings when you continue them."
-    ru: "Перезапустится сессий: %{n}. Остановленные подхватят новые настройки, когда вы их продолжите."
-  go_glm:
-    en: "Switch and restart"
-    ru: "Перейти и перезапустить"
-  go_claude:
-    en: "Switch back and restart"
-    ru: "Вернуться и перезапустить"
-  run_title:
-    en: "Restarting sessions"
-    ru: "Перезапускаю сессии"
-  run_line:
-    en: "Restarted: %{done} of %{total}"
-    ru: "Перезапущено: %{done} из %{total}"
-  failed_title:
-    en: "Not all sessions came back"
-    ru: "Не все сессии поднялись"
-  failed_body:
-    en: "Didn’t restart: %{names}. The rest run on %{to}. Press Continue in those projects."
-    ru: "Не перезапустились: %{names}. Остальные работают на %{to}. Нажмите «Продолжить» в этих проектах."
-  failed_ok:
-    en: "Got it"
-    ru: "Понятно"
-  done:
-    en: "Now using %{to}."
-    ru: "Теперь модели: %{to}."
-  done_restarted:
-    en: "Now using %{to}. Sessions restarted: %{n}."
-    ru: "Теперь модели: %{to}. Перезапущено сессий: %{n}."
   write_failed:
     en: "Couldn’t write the Claude Code settings: %{reason}"
     ru: "Не удалось записать настройки Claude Code: %{reason}"
@@ -1799,12 +1733,6 @@ models:
   cmd_settings:
     en: "Models: settings…"
     ru: "Модели: настройки…"
-  project_claude:
-    en: "Models: Claude"
-    ru: "Модели: Claude"
-  project_glm:
-    en: "Models: GLM"
-    ru: "Модели: GLM"
   project_ask_title:
     en: "Switch “%{name}” to %{to}?"
     ru: "Перевести «%{name}» на %{to}?"
@@ -1817,6 +1745,72 @@ models:
   project_later:
     en: "“%{name}” will use %{to} from its next start."
     ru: "«%{name}» будет на %{to} со следующего запуска."
+  claude_group:
+    ru: Claude
+    en: Claude
+  claude_title:
+    ru: Claude (Anthropic)
+    en: Claude (Anthropic)
+  claude_hint:
+    ru: Подключён всегда, через вашу подписку Claude Code. На нём все новые проекты.
+    en: Always connected, through your Claude Code subscription. Every new project uses it.
+  connected:
+    ru: Подключён
+    en: Connected
+  glm_group:
+    ru: GLM (Z.ai)
+    en: GLM (Z.ai)
+  glm_off_title:
+    ru: Не подключён
+    en: Not connected
+  glm_off_hint:
+    ru: Модели Z.ai для отдельных проектов. Нужен API-ключ с z.ai.
+    en: Z.ai models for the projects you choose. Needs an API key from z.ai.
+  connect:
+    ru: Подключить GLM…
+    en: Connect GLM…
+  glm_projects_title:
+    ru: Проекты на GLM
+    en: Projects on GLM
+  glm_projects_none:
+    ru: Пока ни одного — выберите GLM в панели «Сессия» проекта
+    en: None yet — choose GLM in a project's Session panel
+  disconnect:
+    ru: Отключить GLM…
+    en: Disconnect GLM…
+  disconnect_title:
+    ru: Отключить GLM?
+    en: Disconnect GLM?
+  disconnect_body:
+    ru: Ключ будет удалён с этого компьютера.
+    en: The key will be removed from this computer.
+  disconnect_body_moved:
+    ru: "%{names} вернутся на Claude, работающие сессии перезапустятся. Ключ будет удалён с этого компьютера."
+    en: "%{names} will go back to Claude; running sessions restart. The key will be removed from this computer."
+  disconnect_ok:
+    ru: Отключить
+    en: Disconnect
+  disconnected:
+    ru: GLM отключён
+    en: GLM disconnected
+  disconnected_moved:
+    ru: "GLM отключён: %{names} теперь на Claude"
+    en: "GLM disconnected: %{names} are on Claude now"
+  row:
+    ru: Модели
+    en: Models
+  row_connect:
+    ru: Подключить GLM…
+    en: Connect GLM…
+  row_paused:
+    ru: Сессия на паузе — модели сменятся при «Продолжить»
+    en: The session is paused — the models change when it continues
+  row_remote:
+    ru: Сменятся, когда сессия запустится здесь
+    en: They change when the session starts here
+  row_restarting:
+    ru: Перезапуск…
+    en: Restarting…
 ideas:
   context:
     en: "This project has an ideas and bookmarks file kept by Pult: %{path} (links: %{links}; sections: %{sections}). When the user talks about ideas, bookmarks, links to look at or similar tools, read it with the mcp__pult__ideas_read tool (the whole file, a section, or a word); without that tool, read the file at that path."

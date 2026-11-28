@@ -23,7 +23,7 @@ use gpui_kit::assets::IconName as AssetIcon;
 
 use crate::i18n::{LangPref, count, t};
 use crate::lsp;
-use crate::models::{self, Provider};
+use crate::models;
 use crate::projects::{ThemePref, display_path};
 use crate::rename::{self, Target};
 use crate::sessions;
@@ -72,6 +72,8 @@ enum Check {
 struct ModelsUi {
     key: Entity<InputState>,
     check: Check,
+    /// "Connect GLM…" was pressed: the plan and key fields are shown though no key is saved yet.
+    connecting: bool,
     /// The login shell sets its own `ANTHROPIC_*` variables (found once, in the background).
     shell_env: bool,
 }
@@ -970,25 +972,33 @@ impl SettingsView {
         let view = cx.entity().downgrade();
         let paths = crate::sync::Paths::real();
         let config = models::load(&paths);
-        let provider = workspace.upgrade().map(|workspace| workspace.read(cx).provider()).unwrap_or(Provider::Claude);
-        let (read, write) = (workspace.clone(), workspace.clone());
+        let connected = config.has_key();
+        let connecting = self.models.connecting && !connected;
+        let glm_projects = workspace.upgrade().map(|workspace| workspace.read(cx).glm_projects()).unwrap_or_default();
 
-        let provider_item = SettingItem::new(
-            t("models.provider_title"),
-            SettingField::dropdown(
-                vec![("claude".into(), t("models.claude").into()), ("glm".into(), t("models.glm_option").into())],
-                move |cx| match read.upgrade().map(|workspace| workspace.read(cx).provider()) {
-                    Some(Provider::Glm) => "glm".into(),
-                    _ => "claude".into(),
-                },
-                move |value, cx| {
-                    let to = if value.as_ref() == "glm" { Provider::Glm } else { Provider::Claude };
-                    let _ = write.update(cx, |workspace, cx| workspace.request_provider(to, cx));
-                },
-            ),
-        )
-        .description(if provider == Provider::Glm { t("models.status_glm") } else { t("models.status_claude") });
-
+        // Claude: always there, nothing to choose.
+        let claude_item = SettingItem::render(|_, _, cx| {
+            let theme = cx.theme();
+            h_flex()
+                .w_full()
+                .justify_between()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Label::new(t("models.claude_title")).text_sm())
+                        .child(div().text_sm().text_color(theme.muted_foreground).child(t("models.claude_hint"))),
+                )
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .gap_1()
+                        .text_sm()
+                        .child(Icon::new(AssetIcon::Check).small().text_color(theme.success))
+                        .child(t("models.connected")),
+                )
+        });
         let (plan_read, plan_write, plan_view) = (config.plan, workspace.clone(), view.clone());
         let plan_item = SettingItem::new(
             t("models.plan_title"),
@@ -1063,20 +1073,121 @@ impl SettingsView {
         )
         .description(t("models.small_hint"));
 
-        // What can undo the choice: only worth saying when GLM is on or about to be.
-        let relevant = provider == Provider::Glm || config.has_key();
-        let shell_warning = relevant && self.models.shell_env;
-        let pinned = models::pinned_claude_model(&paths).filter(|_| relevant);
-
-        let mut details = SettingGroup::new().item(plan_item).item(key_item).item(main_item).item(small_item);
-        if shell_warning {
-            details = details.item(SettingItem::render(|_, _, _| Alert::warning("models-shell", t("models.warn_shell")).into_any_element()));
+        let claude = SettingGroup::new().title(t("models.claude_group")).item(claude_item);
+        let mut glm = SettingGroup::new().title(t("models.glm_group"));
+        if connected {
+            let projects: SharedString = if glm_projects.is_empty() {
+                t("models.glm_projects_none").into()
+            } else {
+                glm_projects.join(", ").into()
+            };
+            let disconnect = {
+                let (view, workspace, names) = (view.clone(), workspace.clone(), glm_projects.clone());
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                    let body: SharedString = if names.is_empty() {
+                        t("models.disconnect_body").into()
+                    } else {
+                        tr!(
+                            "models.disconnect_body_moved",
+                            names = names.iter().map(|name| format!("«{name}»")).collect::<Vec<_>>().join(", ")
+                        )
+                        .into()
+                    };
+                    let (view, workspace) = (view.clone(), workspace.clone());
+                    window.open_alert_dialog(cx, move |alert, _, _| {
+                        let (view, workspace) = (view.clone(), workspace.clone());
+                        alert
+                            .title(t("models.disconnect_title"))
+                            .description(body.clone())
+                            .show_cancel(true)
+                            .cancel_text(t("common.cancel"))
+                            .ok_text(t("models.disconnect_ok"))
+                            .ok_variant(ButtonVariant::Danger)
+                            .on_ok(move |_, window, cx| {
+                                let failed = workspace.update(cx, |workspace, cx| workspace.disconnect_glm(cx)).ok().and_then(Result::err);
+                                let _ = view.update(cx, |this, cx| {
+                                    this.models.key.update(cx, |key, cx| key.set_value("", window, cx));
+                                    this.models.check = Check::Idle;
+                                    this.models.connecting = false;
+                                    cx.notify();
+                                });
+                                if let Some(reason) = failed {
+                                    window.push_notification(tr!("models.write_failed", reason = reason), cx);
+                                }
+                                true
+                            })
+                    });
+                }
+            };
+            glm = glm
+                .item(plan_item)
+                .item(key_item)
+                .item(main_item)
+                .item(small_item)
+                .item(SettingItem::new(t("models.glm_projects_title"), SettingField::render(|_, _, _| div())).description(projects))
+                .item(SettingItem::render(move |_, _, _| {
+                    h_flex().w_full().justify_end().child(
+                        Button::new("models-disconnect").outline().danger().label(t("models.disconnect")).on_click(disconnect.clone()),
+                    )
+                }));
+            if self.models.shell_env {
+                glm = glm.item(SettingItem::render(|_, _, _| Alert::warning("models-shell", t("models.warn_shell")).into_any_element()));
+            }
+            if let Some(model) = models::pinned_claude_model(&paths) {
+                let text: SharedString = tr!("models.warn_model", model = model).into();
+                glm = glm.item(SettingItem::render(move |_, _, _| Alert::warning("models-pinned", text.clone()).into_any_element()));
+            }
+        } else if connecting {
+            let cancel = {
+                let view = view.clone();
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.models.key.update(cx, |key, cx| key.set_value("", window, cx));
+                        this.models.check = Check::Idle;
+                        this.models.connecting = false;
+                        cx.notify();
+                    });
+                }
+            };
+            glm = glm.item(plan_item).item(key_item).item(SettingItem::render(move |_, _, _| {
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .child(Button::new("models-connect-cancel").outline().label(t("common.cancel")).on_click(cancel.clone()))
+            }));
+        } else {
+            let connect = {
+                let view = view.clone();
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.models.connecting = true;
+                        this.models.key.update(cx, |key, cx| key.focus(window, cx));
+                        cx.notify();
+                    });
+                }
+            };
+            glm = glm.item(SettingItem::render(move |_, _, cx| {
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Label::new(t("models.glm_off_title")).text_sm())
+                            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("models.glm_off_hint"))),
+                    )
+                    .child(
+                        Button::new("models-connect")
+                            .primary()
+                            .flex_shrink_0()
+                            .label(t("models.connect"))
+                            .on_click(connect.clone()),
+                    )
+            }));
         }
-        if let Some(model) = pinned {
-            let text: SharedString = tr!("models.warn_model", model = model).into();
-            details = details.item(SettingItem::render(move |_, _, _| Alert::warning("models-pinned", text.clone()).into_any_element()));
-        }
-        SettingPage::new(t("models.page")).icon(Icon::new(AssetIcon::Bot)).group(SettingGroup::new().item(provider_item)).group(details)
+        SettingPage::new(t("models.page")).icon(Icon::new(AssetIcon::Bot)).group(claude).group(glm)
     }
 
     /// The key field was committed (Enter, leaving the field) or the plan changed: save the key and check it.
@@ -1087,7 +1198,10 @@ impl SettingsView {
         let mut config = models::load(&paths);
         if value != config.key {
             let key = value.clone();
-            edit_config(&self.workspace, cx, move |config| config.key = key);
+            edit_config(&self.workspace, cx, move |config| {
+                config.key = key;
+                config.disconnected = false;
+            });
             config = models::load(&paths);
         } else if !force && matches!(self.models.check, Check::Ok | Check::Checking) {
             return;
@@ -1113,6 +1227,11 @@ impl SettingsView {
                     models::KeyCheck::Rejected => Check::Rejected,
                     models::KeyCheck::Offline => Check::Offline,
                 };
+                // A key that doesn't fit isn't GLM connected: it stays in the field, not in the settings.
+                if this.models.check == Check::Rejected {
+                    this.models.connecting = true;
+                    edit_config(&this.workspace, cx, |config| config.key.clear());
+                }
                 cx.notify();
             });
         })
@@ -1327,7 +1446,7 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
             let mut view = SettingsView {
                 workspace,
                 sync: SyncUi { address, phase, busy: false, pushing: false, error: None, server: None, ticks: 0, sent_at: 0 },
-                models: ModelsUi { key, check: Check::Idle, shell_env: false },
+                models: ModelsUi { key, check: Check::Idle, connecting: false, shell_env: false },
                 languages: LanguagesUi { statuses: None, busy: Default::default(), errors: Default::default() },
                 start_page: start_page(page),
                 _subscriptions: subscriptions,

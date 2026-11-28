@@ -104,14 +104,26 @@ pub struct Config {
     /// What the managed variables held before GLM took them: `null` — the variable wasn't there.
     #[serde(default)]
     pub saved: Option<BTreeMap<String, Option<Value>>>,
-    /// New projects (and projects with no choice of their own) use GLM.
+    /// Pult 0.2–0.3.0: projects with no choice of their own used GLM. Since 0.3.1 every project without a choice is on
+    /// Claude; `take_default_glm` pins those projects to GLM once and clears this.
     #[serde(default)]
     pub default_glm: bool,
+    /// GLM was disconnected in Settings: the `@z_ai/coding-helper` key is not taken again by itself.
+    #[serde(default)]
+    pub disconnected: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { plan: Plan::Global, key: String::new(), main: default_model(), small: default_model(), saved: None, default_glm: false }
+        Self {
+            plan: Plan::Global,
+            key: String::new(),
+            main: default_model(),
+            small: default_model(),
+            saved: None,
+            default_glm: false,
+            disconnected: false,
+        }
     }
 }
 
@@ -163,7 +175,7 @@ fn helper_settings(paths: &Paths) -> Option<(Plan, String)> {
 /// the same service on this Mac. The utility's file stays as it is. `true` — something was taken.
 pub fn adopt_helper_key(paths: &Paths) -> bool {
     let mut config = load(paths);
-    if config.has_key() {
+    if config.has_key() || config.disconnected {
         return false;
     }
     let Some((plan, key)) = helper_settings(paths) else {
@@ -291,6 +303,35 @@ pub fn apply(paths: &Paths, to: Provider) -> Result<(), String> {
 }
 
 /// `claude` / `glm` as stored with a project.
+/// The old "projects without a choice use GLM" (Pult 0.2–0.3.0): `true` once, then it is cleared — the caller pins
+/// those projects to GLM, so nothing moves.
+pub fn take_default_glm(paths: &Paths) -> bool {
+    let mut config = load(paths);
+    if !config.default_glm {
+        return false;
+    }
+    config.default_glm = false;
+    save(paths, &config).is_ok()
+}
+
+/// Disconnect GLM on this computer: the key is forgotten (and the helper's key not taken again); plan and models stay.
+pub fn disconnect(paths: &Paths) -> Result<(), String> {
+    let mut config = load(paths);
+    config.key.clear();
+    config.disconnected = true;
+    config.default_glm = false;
+    save(paths, &config)?;
+    let _ = fs::remove_file(paths.app.join(GLM_SESSION));
+    Ok(())
+}
+
+pub fn provider_name(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => crate::i18n::t("models.claude"),
+        Provider::Glm => crate::i18n::t("models.glm"),
+    }
+}
+
 pub fn provider_key(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => "claude",

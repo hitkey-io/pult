@@ -232,12 +232,69 @@ pub enum Start {
 /// The `claude` arguments of a session in Pult's terminal. Built at every start, not kept anywhere: the name,
 /// "no permission prompts" (`SKIP_PERMISSIONS`, the owner's decision) and the project's models (`settings` — the
 /// `--settings` value, `models::session_flag`) always come from Pult's own state of the moment.
-pub fn launch_args(start: Start, session_id: &str, name: &str, settings: &str) -> Vec<String> {
+pub fn launch_args(start: Start, session_id: &str, name: &str, settings: &str, model: Option<&str>) -> Vec<String> {
     let first = match start {
         Start::New => "--session-id",
         Start::Resume => "--resume",
     };
-    [first, session_id, "-n", name, SKIP_PERMISSIONS, "--settings", settings].into_iter().map(str::to_string).collect()
+    let mut args: Vec<String> =
+        [first, session_id, "-n", name, SKIP_PERMISSIONS, "--settings", settings].into_iter().map(str::to_string).collect();
+    if let Some(model) = model {
+        args.extend(["--model".to_string(), model.to_string()]);
+    }
+    args
+}
+
+/// The model a resumed session has to be told explicitly. On `--resume` Claude Code goes back to the model of the
+/// conversation's last answer (`requestedModel`) — after the project moved from GLM to Claude that is a GLM model,
+/// which Anthropic doesn't serve (and the other way round). Then: Claude — the model chosen in Claude Code's
+/// settings (`opus` without one); GLM — `opus`, which the GLM settings turn into a GLM model.
+pub fn model_override(last: Option<&str>, provider: crate::models::Provider, chosen: Option<&str>) -> Option<String> {
+    let last_glm = last?.to_ascii_lowercase().starts_with("glm");
+    match provider {
+        crate::models::Provider::Claude if last_glm => Some(chosen.filter(|model| !model.is_empty()).unwrap_or("opus").to_string()),
+        crate::models::Provider::Glm if !last_glm => Some("opus".to_string()),
+        _ => None,
+    }
+}
+
+/// The model the conversation's last answer was asked of (`requestedModel` of the last `assistant` line).
+/// Reads the end of the transcript only.
+pub fn last_requested_model(transcript: &Path) -> Option<String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut file = fs::File::open(transcript).ok()?;
+    let length = file.metadata().ok()?.len();
+    let mut tail = Vec::new();
+    for window in [1u64 << 20, 8 << 20] {
+        file.seek(SeekFrom::Start(length.saturating_sub(window))).ok()?;
+        tail.clear();
+        file.by_ref().take(window).read_to_end(&mut tail).ok()?;
+        let text = String::from_utf8_lossy(&tail);
+        for line in text.lines().rev() {
+            if !line.contains("\"requestedModel\"") {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            if value.get("type").and_then(|kind| kind.as_str()) == Some("assistant")
+                && let Some(model) = value.get("requestedModel").and_then(|model| model.as_str())
+            {
+                return Some(model.to_string());
+            }
+        }
+        if window >= length {
+            break;
+        }
+    }
+    None
+}
+
+/// The model chosen in Claude Code's own settings (`"model"`), if any.
+pub fn chosen_model() -> Option<String> {
+    let path = dirs::home_dir()?.join(".claude/settings.json");
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    value.get("model")?.as_str().map(str::to_string)
 }
 
 /// What Pult's terminal runs for a session: the program, its arguments and the environment on top of Pult's own.
@@ -252,14 +309,32 @@ pub struct Launch {
 /// child process is Claude Code itself (its pid is the one in the live registry). Without an answer from the login
 /// shell — through `zsh -lc`, as before. Reads the login shell (cached for an hour): call off the main thread.
 pub fn launch(args: Vec<String>) -> Launch {
-    match login_env() {
+    let mut launch = match login_env() {
         Some(env) => Launch { program: env.claude, args, env: env.vars },
         None => {
             let mut all = vec!["-lc".to_string(), EXEC_CLAUDE.to_string(), "claude".to_string()];
             all.extend(args);
             Launch { program: PathBuf::from("/bin/zsh"), args: all, env: Vec::new() }
         }
+    };
+    if wants_fullscreen(&dirs::home_dir().unwrap_or_default().join(".claude/settings.json")) {
+        launch.env.retain(|(name, _)| name != NO_FLICKER);
+        launch.env.push((NO_FLICKER.to_string(), "1".to_string()));
     }
+    launch
+}
+
+/// Forces Claude Code's fullscreen renderer. Claude Code turns fullscreen off for the whole Mac after two launches
+/// that died before their first frame — and Pult closes sessions that are still starting (pause, quit, restart),
+/// which counts as such a death. Without fullscreen the input line and the status jump up and down with the output.
+const NO_FLICKER: &str = "CLAUDE_CODE_NO_FLICKER";
+
+/// The person chose fullscreen in Claude Code (`"tui": "fullscreen"` in its settings).
+fn wants_fullscreen(settings: &Path) -> bool {
+    fs::read(settings)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|value| value.get("tui").and_then(|tui| tui.as_str()) == Some("fullscreen"))
 }
 
 /// The project's main session name: the folder in lowercase, underscores and spaces as hyphens, plus `-main`
@@ -927,18 +1002,51 @@ mod activity_tests {
         let path = env.vars.iter().find(|(key, _)| key == "PATH").map(|(_, value)| value.clone()).unwrap_or_default();
         println!("claude: {}\nPATH: {path}", env.claude.display());
         assert!(env.claude.exists());
-        let launch = launch(launch_args(Start::Resume, "x", "y", "{}"));
+        let launch = launch(launch_args(Start::Resume, "x", "y", "{}", None));
         assert_eq!(launch.program, env.claude, "the terminal runs claude itself, not a shell around it");
+    }
+
+    #[test]
+    fn a_resumed_session_keeps_the_projects_models_not_the_last_answers() {
+        use crate::models::Provider;
+        let dir = std::env::temp_dir().join(format!("pult-model-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let transcript = dir.join("s.jsonl");
+        fs::write(
+            &transcript,
+            concat!(
+                r#"{"type":"assistant","requestedModel":"claude-opus-5-5"}"#, "\n",
+                r#"{"type":"assistant","requestedModel":"glm-5.4[1m]","message":{"model":"glm-5.4"}}"#, "\n",
+                r#"{"type":"cost-state","modelUsage":{}}"#, "\n",
+            ),
+        )
+        .unwrap();
+        let last = last_requested_model(&transcript);
+        assert_eq!(last.as_deref(), Some("glm-5.4[1m]"));
+        assert_eq!(model_override(last.as_deref(), Provider::Claude, Some("sonnet")).as_deref(), Some("sonnet"));
+        assert_eq!(model_override(last.as_deref(), Provider::Claude, None).as_deref(), Some("opus"));
+        assert_eq!(model_override(last.as_deref(), Provider::Glm, None), None, "already GLM's");
+        assert_eq!(model_override(Some("claude-opus-5-5"), Provider::Glm, Some("claude-opus-5-5")).as_deref(), Some("opus"));
+        assert_eq!(model_override(Some("claude-opus-5-5"), Provider::Claude, None), None);
+        assert_eq!(model_override(None, Provider::Claude, None), None, "nothing answered yet");
+        assert!(launch_args(Start::Resume, "x", "y", "{}", Some("opus")).ends_with(&["--model".to_string(), "opus".to_string()]));
+
+        let settings = dir.join("settings.json");
+        fs::write(&settings, r#"{"tui":"fullscreen"}"#).unwrap();
+        assert!(wants_fullscreen(&settings));
+        fs::write(&settings, r#"{"tui":"default"}"#).unwrap();
+        assert!(!wants_fullscreen(&settings));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_session_starts_with_its_id_name_no_prompts_and_models() {
         let id = "0f1e2d3c-0000-4000-8000-000000000000";
         assert_eq!(
-            launch_args(Start::New, id, "maple-main", r#"{"a":1}"#),
+            launch_args(Start::New, id, "maple-main", r#"{"a":1}"#, None),
             ["--session-id", id, "-n", "maple-main", "--dangerously-skip-permissions", "--settings", r#"{"a":1}"#]
         );
-        assert_eq!(launch_args(Start::Resume, id, "maple-main", "/x/glm-session.json")[..2], ["--resume", id]);
+        assert_eq!(launch_args(Start::Resume, id, "maple-main", "/x/glm-session.json", None)[..2], ["--resume", id]);
     }
 
     #[test]
