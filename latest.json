@@ -1,11 +1,9 @@
 {
-  "version": "0.3.2",
-  "sha256": "e408f5d59586370fe5c79717f744d4b0770edb707bfa464e7381bc7357607a40",
-  "size": 16005868,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.3.2/Pult-0.3.2.dmg",
+  "version": "0.3.3",
+  "sha256": "bf6d510a2cf04933764830837520ad3fe84e06b64d4b00374c588f0b9f8c3336",
+  "size": 15980495,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.3.3/Pult-0.3.3.dmg",
   "notes": [
-    "Switching a running session between Claude and GLM restarts it again instead of leaving it paused",
-    "The installer build no longer registers extra copies of Pult with macOS, so Privacy settings list the installed one",
-    "The Models row of the Session panel lines up with the other rows"
+    "Programs in sessions can ask macOS for the camera, microphone, contacts, calendars, location, photos and AppleScript: Pult now declares them as a terminal does, and macOS shows its request instead of refusing silently"
   ]
 }
