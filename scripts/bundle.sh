@@ -59,6 +59,13 @@ rm -rf "$FINAL"
 mv "$APP" "$FINAL"
 APP="$FINAL"
 # The bundle was recreated in place: refresh its LaunchServices record, or the Dock shows an empty icon.
+# A release bundle only goes into the installer: it is taken out of LaunchServices, so that macOS knows one Pult
+# (the installed one) — with several copies under one identifier, Privacy settings may not list it at all.
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 touch "$APP"
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" >/dev/null 2>&1 || true
+if [ "$PROFILE" = release ]; then
+  "$LSREGISTER" -u "$APP" >/dev/null 2>&1 || true
+else
+  "$LSREGISTER" -f "$APP" >/dev/null 2>&1 || true
+fi
 echo "$APP"

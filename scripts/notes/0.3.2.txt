@@ -1,0 +1,3 @@
+Switching a running session between Claude and GLM restarts it again instead of leaving it paused
+The installer build no longer registers extra copies of Pult with macOS, so Privacy settings list the installed one
+The Models row of the Session panel lines up with the other rows

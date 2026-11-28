@@ -1587,7 +1587,8 @@ impl Workspace {
             return;
         }
         // Open in a terminal that isn't Pult's: a second process on one conversation would interleave both.
-        if self.agent(&session).is_some_and(Agent::is_running) {
+        // Only a process that is really there: the registry can still list one that has just exited.
+        if self.agent(&session).and_then(|agent| agent.pid).is_some_and(sessions::alive) {
             return;
         }
         // A new session that never got a message has no transcript yet: it starts again under the same id.
@@ -1688,6 +1689,12 @@ impl Workspace {
                 cx.background_spawn(async move { wait_exit(pid, EXIT_WAIT) }).await;
             }
             this.update(cx, |this, cx| {
+                // The registry is read once a second: the process that just exited is still listed, and `resume`
+                // would take it for the session being open in another terminal.
+                if let Some(pid) = pid {
+                    this.agents.retain(|agent| agent.pid != Some(pid));
+                    this.live.remove(&pid);
+                }
                 let id = this.live_key(&id);
                 // Paused meanwhile.
                 if !this.starting.remove(&id) {
@@ -4386,7 +4393,15 @@ impl Workspace {
                                 .into_any_element(),
                         ))
                     })
-                    .child(row(t("models.row"), self.render_models_row(project, paused, remote, starting, cx)))
+                    // Up to three lines: the label stands at the first one, as at "Code".
+                    .child(
+                        h_flex()
+                            .items_start()
+                            .min_h_6()
+                            .gap_2()
+                            .child(div().w_24().flex_none().mt_0p5().text_color(muted).child(t("models.row")))
+                            .child(div().flex_1().min_w_0().child(self.render_models_row(project, paused, remote, starting, cx))),
+                    )
                     .child(row(t("workspace.process_row"), div().child(process).into_any_element()))
                     // Every start goes without permission prompts (the owner's decision): nothing to switch.
                     .child(row(t("workspace.permissions"), div().child(t("workspace.no_prompts")).into_any_element()))
