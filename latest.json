@@ -1,9 +1,10 @@
 {
-  "version": "0.5.1",
-  "sha256": "9d9659b63202a9a86d7f8326500d69ed6bceb105df8bec42d12205ea183e0224",
-  "size": 16413920,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.5.1/Pult-0.5.1.dmg",
+  "version": "0.5.2",
+  "sha256": "d067cc86e929ac23e14c419c67edb67c670cf5d9357b4363b37e015bb9a406de",
+  "size": 16416458,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.5.2/Pult-0.5.2.dmg",
   "notes": [
-    "The \"Run sessions through Fuck Claude\" switch in Settings turns on and off again"
+    "Ctrl+Enter sends a queued message to Claude Code right away",
+    "Turning Fuck Claude on or off and switching its mode restart sessions at once, even in the middle of a turn; Pult then continues the cut-off turn"
   ]
 }
