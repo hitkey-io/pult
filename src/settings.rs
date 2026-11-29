@@ -1114,8 +1114,9 @@ impl SettingsView {
         )
         .description(t("models.small_hint"));
 
-        let claude = SettingGroup::new().title(t("models.claude_group")).item(claude_item);
-        let mut glm = SettingGroup::new().title(t("models.glm_group"));
+        // Headings as the first row, not group titles: titled groups would become a submenu of the page in the sidebar.
+        let claude = SettingGroup::new().item(group_heading(t("models.claude_group"))).item(claude_item);
+        let mut glm = SettingGroup::new().item(group_heading(t("models.glm_group")));
         if connected {
             let disconnect = {
                 let (view, workspace, names) = (view.clone(), workspace.clone(), glm_projects.clone());
@@ -1396,6 +1397,11 @@ fn value_row(title: &'static str, value: SharedString) -> SettingItem {
             .child(Label::new(title).text_sm())
             .child(div().min_w_0().truncate().text_sm().text_color(cx.theme().muted_foreground).child(value.clone()))
     })
+}
+
+/// A heading row at the top of a group, drawn like a group title.
+fn group_heading(title: &'static str) -> SettingItem {
+    SettingItem::render(move |_, _, cx| div().text_sm().text_color(cx.theme().muted_foreground).child(title).into_any_element())
 }
 
 /// Which page to open the window on. For checking the layout: `PULT_SETTINGS_PAGE=2` opens Settings
