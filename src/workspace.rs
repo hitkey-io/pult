@@ -1635,6 +1635,8 @@ impl Workspace {
                         .and_then(crate::code::last_cwd)
                         .filter(|cwd| cwd.starts_with(&folder));
                     let last = transcript.as_deref().and_then(sessions::last_requested_model);
+                    // No dialogs about plugins in Pult's sessions: languages are switched on in Pult's settings.
+                    crate::lsp::silence_offers();
                     if let Some(model) = sessions::model_override(last.as_deref(), provider, sessions::chosen_model().as_deref()) {
                         args.extend(["--model".to_string(), model]);
                     }

@@ -8,6 +8,9 @@
 //!
 //! The rule is `~/.claude/rules/pult-lsp-<language>.md`, scoped with `paths:` to that language's files, so it is
 //! loaded only when a session touches them.
+//!
+//! A language is either on here, with everything installed without a question, or off. Claude Code's own offers of
+//! plugins, which stop a session with a dialog, are switched off (`silence_plugin_offers`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,6 +20,56 @@ use serde_json::Value;
 use crate::sessions;
 
 const MARKETPLACE: &str = "claude-plugins-official";
+
+/// Switch off Claude Code's offers of plugins in its global config: the "LSP plugin recommendation" dialog and the
+/// hints of command-line tools. There is no setting for one session — only these keys of `~/.claude.json`, the same
+/// ones "Disable all LSP recommendations" writes. Only they are touched; a config that is missing or can't be read is
+/// left alone. `true` — the file was changed.
+pub fn silence_plugin_offers(config: &Path) -> Result<bool, String> {
+    let bytes = match std::fs::read(config) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut settings: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    let Some(object) = settings.as_object_mut() else {
+        return Err("not a JSON object".into());
+    };
+    let off = |value: Option<&Value>| value.and_then(Value::as_bool) == Some(true);
+    if off(object.get("lspRecommendationDisabled")) && off(object.get("claudeCodeHints").and_then(|hints| hints.get("disabled"))) {
+        return Ok(false);
+    }
+    object.insert("lspRecommendationDisabled".into(), Value::Bool(true));
+    let hints = object.entry("claudeCodeHints").or_insert_with(|| serde_json::json!({}));
+    if !hints.is_object() {
+        *hints = serde_json::json!({});
+    }
+    hints["disabled"] = Value::Bool(true);
+    let text = serde_json::to_string_pretty(&settings).map_err(|error| error.to_string())?;
+    // Written beside and moved into place, readable by the owner only, as Claude Code keeps it.
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let draft = config.with_extension(format!("json.pult-{}", std::process::id()));
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(0o600)
+        .open(&draft)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .and_then(|()| std::fs::rename(&draft, config));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&draft);
+    }
+    written.map(|()| true).map_err(|error| error.to_string())
+}
+
+/// `silence_plugin_offers` for this computer's Claude Code.
+pub fn silence_offers() {
+    if let Some(home) = dirs::home_dir() {
+        let _ = silence_plugin_offers(&home.join(".claude.json"));
+    }
+}
 
 /// How the server gets onto this computer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -445,6 +498,28 @@ pub fn remove(language: &Language) -> Result<Option<Stays>, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_offers_are_switched_off_and_nothing_else_changes() {
+        let dir = std::env::temp_dir().join(format!("pult-offers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join(".claude.json");
+        assert_eq!(silence_plugin_offers(&dir.join("missing.json")), Ok(false));
+        std::fs::write(&config, r#"{"zeta":1,"claudeCodeHints":{"plugin":["x"]},"lspRecommendationIgnoredCount":4,"alpha":{"b":2}}"#).unwrap();
+        assert_eq!(silence_plugin_offers(&config), Ok(true));
+        let after: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        assert_eq!(after["lspRecommendationDisabled"], true);
+        assert_eq!(after["claudeCodeHints"], serde_json::json!({"plugin": ["x"], "disabled": true}));
+        assert_eq!(after["zeta"], 1);
+        assert_eq!(after["alpha"]["b"], 2);
+        assert_eq!(after.as_object().unwrap().keys().next().unwrap(), "zeta", "the order stays");
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(std::fs::metadata(&config).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(silence_plugin_offers(&config), Ok(false), "once is enough");
+        std::fs::write(&config, "{broken").unwrap();
+        assert!(silence_plugin_offers(&config).is_err());
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "{broken");
+    }
 
     #[test]
     fn every_language_has_a_plugin_a_server_and_files() {
