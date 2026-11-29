@@ -1,0 +1,2 @@
+Ctrl+Enter sends a queued message to Claude Code right away
+Turning Fuck Claude on or off and switching its mode restart sessions at once, even in the middle of a turn; Pult then continues the cut-off turn
