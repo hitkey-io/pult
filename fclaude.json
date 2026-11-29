@@ -1,8 +1,8 @@
 {
-  "version": "2.1.332-115",
-  "sha256": "02355292d6365dd67407324596fd66aff01a9e3c440bcd57cb70926f9d6a6980",
-  "size": 4187618,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-115/fclaude-macos.zip",
+  "version": "2.1.332-117",
+  "sha256": "800965344f0456eeef33571a198b1843290c73e6993e478419e2b4808d58f211",
+  "size": 4200831,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-117/fclaude-macos.zip",
   "arch": "arm64",
   "notes": []
 }
