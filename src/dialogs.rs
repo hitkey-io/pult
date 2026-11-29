@@ -44,6 +44,8 @@ pub enum PaletteAction {
     UseProvider(crate::models::Provider),
     /// Settings, the Models page.
     ModelsSettings,
+    /// The documentation mode of the current project.
+    DocumentationMode,
 }
 
 /// Current project's commands in the search window: labels with its name.
@@ -58,6 +60,8 @@ pub struct CurrentCommands {
     pub subproject: Option<(String, PaletteAction)>,
     /// "Clone “X”…" for a subproject whose conversation can be copied.
     pub clone: Option<String>,
+    /// "Documentation mode of “X”…".
+    pub docs: Option<String>,
     /// Who Claude Code talks to now: the switch command offers the other one.
     pub provider: crate::models::Provider,
 }
@@ -119,6 +123,9 @@ pub fn open_palette(
     }
     if !pause_label.is_empty() {
         commands.push((pause_label, "⇧⌘P", PaletteAction::TogglePause));
+    }
+    if let Some(label) = current.docs {
+        commands.push((&*label.leak(), "", PaletteAction::DocumentationMode));
     }
     if let Some(label) = current.restart {
         commands.push((&*label.leak(), "", PaletteAction::RestartSession));

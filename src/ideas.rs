@@ -182,6 +182,20 @@ fn tools() -> Value {
                 "query": {"type": "string", "description": "Return only the entries that mention this word."},
                 "project_dir": project
             }}
+        },
+        {
+            "name": "docs_status",
+            "description": "Documentation mode (kept by Pult): which changed files are still undocumented and what is wrong with the form of README.md and docs/. Only for projects with the mode on.",
+            "inputSchema": {"type": "object", "properties": {"project_dir": project}}
+        },
+        {
+            "name": "docs_skip",
+            "description": "Documentation mode (kept by Pult): record why some changed files need no documentation. Use only when a reader's knowledge really doesn't change (formatting, a typo in a comment, a private rename). The owner reads every reason.",
+            "inputSchema": {"type": "object", "required": ["files", "reason"], "properties": {
+                "files": {"type": "array", "items": {"type": "string"}, "description": "The changed files, as the documentation check listed them."},
+                "reason": {"type": "string", "description": "In English: why the reader's knowledge doesn't change."},
+                "project_dir": project
+            }}
         }
     ])
 }
@@ -189,6 +203,26 @@ fn tools() -> Value {
 /// One tool call: the text for the model, and whether it is an error.
 fn call(name: &str, arguments: &Value) -> (String, bool) {
     let dir = project_dir(arguments);
+    if name.starts_with("docs_") {
+        let data = crate::journal::data_dir();
+        let result = match name {
+            "docs_status" => crate::docmode::describe_status(&data, &dir),
+            "docs_skip" => {
+                let files: Vec<String> = arguments
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .map(|files| files.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                    .unwrap_or_default();
+                let reason = arguments.get("reason").and_then(Value::as_str).unwrap_or_default();
+                crate::docmode::skip(&data, &dir, &files, reason)
+            }
+            _ => Err(t("ideas.unknown_tool").to_string()),
+        };
+        return match result {
+            Ok(text) => (text, false),
+            Err(error) => (error, true),
+        };
+    }
     let Some(path) = find(&dir) else {
         return (tr!("ideas.no_file", dir = dir.display()), true);
     };
@@ -416,7 +450,7 @@ mod tests {
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert!(respond(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).is_none());
         let list = respond(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 4);
         let unknown = respond(&json!({"jsonrpc": "2.0", "id": 3, "method": "resources/list"})).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }

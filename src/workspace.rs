@@ -33,7 +33,7 @@ use gpui_kit::{
 };
 
 use crate::actions::{
-    AddFolders, ClearTerminal, CloneSubproject, CopyPath, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
+    AddFolders, ClearTerminal, CloneSubproject, CopyPath, DocumentationMode, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
     RemoveProject, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseGlm, ZoomIn,
     ZoomOut, ZoomReset,
 };
@@ -43,6 +43,8 @@ use crate::claude::{ClaudeSetup, Scoped};
 use crate::i18n::t;
 use crate::dialogs::{self, PaletteAction};
 use crate::migrate::{self, Move};
+
+mod docs_card;
 use crate::projects::{Project, ProjectStore, ThemePref, display_path, key_for, split_key};
 use crate::rename::{self, Target};
 use crate::sessions::{self, Activity, Agent, Transcript};
@@ -91,6 +93,8 @@ pub enum Tone {
 }
 
 pub struct Workspace {
+    /// The documentation mode cards (`workspace/docs_card.rs`).
+    docs: docs_card::DocsState,
     store: ProjectStore,
     projects: Vec<Project>,
     selected: Option<String>,
@@ -290,6 +294,7 @@ impl Workspace {
             runs_loaded: false,
             to_start: Default::default(),
             continue_turn: HashMap::new(),
+            docs: Default::default(),
             quitting: false,
             moving_in: false,
             code_rows: HashMap::new(),
@@ -1085,7 +1090,14 @@ impl Workspace {
     /// The `--settings` value a session of this project is started with. Without a GLM key a GLM project can't
     /// start: the error says where to add it.
     fn models_flag(&self, project: &Project) -> Result<String, String> {
-        crate::models::session_flag(&crate::sync::Paths::real(), self.provider_of(project)).map_err(|_| t("models.need_key").to_string())
+        let paths = crate::sync::Paths::real();
+        let flag = crate::models::session_flag(&paths, self.provider_of(project)).map_err(|_| t("models.need_key").to_string())?;
+        if !crate::docmode::config(project.path()).enabled {
+            return Ok(flag);
+        }
+        // Documentation mode: the same settings with the hooks that check the documentation.
+        let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
+        crate::docmode::session_settings(&paths.app, &flag, &exe)
     }
 
     fn use_claude(&mut self, _: &UseClaude, window: &mut Window, cx: &mut Context<Self>) {
@@ -1207,6 +1219,12 @@ impl Workspace {
             .filter(|project| self.provider_of(project) == crate::models::Provider::Glm)
             .map(Project::title)
             .collect()
+    }
+
+    fn documentation_mode(&mut self, _: &DocumentationMode, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected.clone() {
+            self.open_docs_setup(&id, window, cx);
+        }
     }
 
     fn rename_project(&mut self, _: &RenameProject, window: &mut Window, cx: &mut Context<Self>) {
@@ -1337,6 +1355,8 @@ impl Workspace {
         self.start_queued(cx);
         self.continue_turns(cx);
         self.restart_freed(cx);
+        self.settle_docs();
+        self.refresh_docs(cx);
         self.record_runs();
     }
 
@@ -1460,6 +1480,7 @@ impl Workspace {
             self.pending_bind.remove(&id);
         }
         if first {
+            self.ensure_docs_hooks(cx);
             self.begin_runs(cx);
         }
         self.sync_terminal(cx);
@@ -1906,12 +1927,14 @@ impl Workspace {
         }
         let mut done = Vec::new();
         let mut sent = Vec::new();
-        for (id, since) in &self.continue_turn {
+        let waiting: Vec<(String, std::time::Instant)> = self.continue_turn.iter().map(|(id, since)| (id.clone(), *since)).collect();
+        for (id, since) in &waiting {
             let Some(project) = self.project(id) else {
                 done.push(id.clone());
                 continue;
             };
             let listed = project.session().and_then(|session| self.agent(session)).is_some_and(|agent| self.is_ours(agent));
+            let title = project.title();
             match self.activity(project) {
                 _ if since.elapsed() > Duration::from_secs(300) || !(self.runs_here(id) || self.starting.contains(id)) => {
                     done.push(id.clone())
@@ -1919,8 +1942,8 @@ impl Workspace {
                 Some(Activity::Working) if listed => done.push(id.clone()),
                 Some(Activity::Ready) if listed && since.elapsed() >= Duration::from_secs(2) => {
                     let text = t("workspace.continue_cut_off_turn");
-                    if self.terminal.update(cx, |terminal, _| terminal.type_text(id, text)) {
-                        sent.push((id.clone(), project.title()));
+                    if self.submit_prompt(id, text, cx) {
+                        sent.push((id.clone(), title));
                         done.push(id.clone());
                     }
                 }
@@ -1931,16 +1954,25 @@ impl Workspace {
             self.continue_turn.remove(id);
         }
         for (id, title) in sent {
+            let _ = id;
             self.notices.push(Notification::info(tr!("workspace.turn_continued", name = title)));
-            // Enter a moment later, on its own: Claude Code takes it as "send", not as a line of the pasted text.
-            let terminal = self.terminal.clone();
-            cx.spawn(async move |_, cx| {
-                cx.background_executor().timer(Duration::from_millis(400)).await;
-                terminal.update(cx, |terminal, _| terminal.write_raw(&id, b"\r".to_vec()));
-            })
-            .detach();
             cx.notify();
         }
+    }
+
+    /// Type a request into the project's session and send it, only into an empty input line. `true` if typed.
+    fn submit_prompt(&mut self, id: &str, text: &str, cx: &mut Context<Self>) -> bool {
+        if !self.terminal.update(cx, |terminal, _| terminal.type_text(id, text)) {
+            return false;
+        }
+        // Enter a moment later, on its own: Claude Code takes it as "send", not as a line of the pasted text.
+        let (terminal, id) = (self.terminal.clone(), id.to_string());
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Duration::from_millis(400)).await;
+            terminal.update(cx, |terminal, _| terminal.write_raw(&id, b"\r".to_vec()));
+        })
+        .detach();
+        true
     }
 
     /// A new conversation for the project, under an id Pult chooses: pinned at once, started in its terminal.
@@ -2633,6 +2665,7 @@ impl Workspace {
                 rename,
                 subproject,
                 clone,
+                docs: self.current().filter(|project| project.exists()).map(|project| tr!("docs.command", name = project.folder())),
                 provider: self.current().map(|project| self.provider_of(project)).unwrap_or(crate::models::Provider::Claude),
             },
             self.sidebar_open,
@@ -2656,6 +2689,7 @@ impl Workspace {
             PaletteAction::Settings => self.open_settings(cx),
             PaletteAction::UseProvider(to) => self.use_provider(to, window, cx),
             PaletteAction::ModelsSettings => self.open_settings_at(Some(crate::settings::MODELS_PAGE), cx),
+            PaletteAction::DocumentationMode => self.documentation_mode(&DocumentationMode, window, cx),
             PaletteAction::RenameProject => self.rename_project(&RenameProject, window, cx),
             PaletteAction::SplitProject => self.split_current(&SplitProject, window, cx),
             PaletteAction::NewSubproject => self.new_subproject(&NewSubproject, window, cx),
@@ -3018,6 +3052,7 @@ impl Workspace {
                 }
                 ["info"] => self.info_open = true,
                 ["ideas", id] => self.open_ideas(id, window, cx),
+                [command @ ("docs-setup" | "docs-create" | "docs-skips"), id] => self.docs_script(command, id, window, cx),
                 ["resume", id] => {
                     if let Some(project) = self.project(id).cloned() {
                         self.resume(&project, cx);
@@ -3250,6 +3285,7 @@ impl Workspace {
                                     .menu_with_disabled(t("common.restart_session"), Box::new(RestartSession), !can_restart)
                                     .menu_with_disabled(switch_label, Box::new(SwitchSession), !can_switch)
                                     .menu(t("common.clear_terminal_screen"), Box::new(ClearTerminal))
+                                    .menu(t("docs.menu"), Box::new(DocumentationMode))
                                     .menu_with_disabled(t("common.rename_project"), Box::new(RenameProject), !can_switch)
                                     .separator()
                                     .when(can_split, |menu| {
@@ -4796,6 +4832,7 @@ impl Workspace {
                             .gap_3()
                             .child(self.render_session(&project, cx))
                             .child(self.render_ideas(&project, cx))
+                            .child(self.render_docs(&project, cx))
                             .child(accordion),
                     ),
             )
@@ -5066,6 +5103,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::open_palette))
             .on_action(cx.listener(Self::remove_project))
             .on_action(cx.listener(Self::rename_project))
+            .on_action(cx.listener(Self::documentation_mode))
             .on_action(cx.listener(Self::split_current))
             .on_action(cx.listener(Self::new_subproject))
             .on_action(cx.listener(Self::clone_current))

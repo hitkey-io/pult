@@ -7,6 +7,8 @@ mod claude;
 mod ideas;
 mod code;
 mod dialogs;
+mod docmode;
+mod docs_standard;
 mod exit;
 mod journal;
 mod lsp;
@@ -36,6 +38,7 @@ mod actions {
             SplitProject,
             NewSubproject,
             CloneSubproject,
+            DocumentationMode,
             TogglePause,
             RestartSession,
             PauseOthers,
@@ -254,6 +257,10 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("mcp") {
         ideas::serve();
         std::process::exit(0);
+    }
+    // `pult docs …` — documentation mode: the hooks of its sessions and the pre-commit check.
+    if args.get(1).map(String::as_str) == Some("docs") {
+        std::process::exit(docmode::cli(&args[2..]));
     }
     if args.get(1).map(String::as_str) == Some("code") {
         std::process::exit(code::cli(&args[2..]));
@@ -474,6 +481,7 @@ pub fn install_menus(cx: &mut App) {
             MenuItem::action(t("common.rename_project"), RenameProject),
             MenuItem::action(t("common.new_subproject"), NewSubproject),
             MenuItem::action(t("common.clone_subproject"), CloneSubproject),
+            MenuItem::action(t("docs.menu"), DocumentationMode),
             MenuItem::action(t("common.remove_from_pult"), RemoveProject),
             MenuItem::separator(),
             MenuItem::action(t("app.close_window"), CloseWindow),

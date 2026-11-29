@@ -186,7 +186,7 @@ pub fn manifest(paths: &Paths, session: &str) -> Option<Manifest> {
 
 // ───────────────────────────── git ─────────────────────────────
 
-fn git_command(dir: &Path, args: &[&str]) -> Command {
+pub(crate) fn git_command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -201,7 +201,7 @@ fn git_command(dir: &Path, args: &[&str]) -> Command {
     command
 }
 
-fn run(mut command: Command) -> Result<String, String> {
+pub(crate) fn run(mut command: Command) -> Result<String, String> {
     let output = command.output().map_err(|error| error.to_string())?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
@@ -210,7 +210,7 @@ fn run(mut command: Command) -> Result<String, String> {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     run(git_command(dir, args))
 }
 
@@ -220,7 +220,7 @@ fn git_ok(dir: &Path, args: &[&str]) -> bool {
 
 /// The working state as a tree: everything `git add -A` would take, through a copy of the index, so the person's
 /// index and files stay as they are.
-fn working_tree(top: &Path, scratch: &Path) -> Result<String, String> {
+pub(crate) fn working_tree(top: &Path, scratch: &Path) -> Result<String, String> {
     let index = git(top, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
     let _ = fs::remove_file(scratch);
     if Path::new(&index).is_file() {

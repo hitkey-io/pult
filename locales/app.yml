@@ -2016,3 +2016,283 @@ exit:
   leaving:
     en: "Closing the sessions…"
     ru: "Закрываю сессии…"
+docs:
+  title:
+    en: "Documentation"
+    ru: "Документация"
+  state_done:
+    en: "all documented"
+    ru: "всё описано"
+  state_on:
+    en: "on"
+    ru: "включён"
+  state_owed:
+    en: "something is owed"
+    ru: "есть долг"
+  state_waiting:
+    en: "waiting for the answer"
+    ru: "жду ответа"
+  state_writing:
+    en: "writing"
+    ru: "дописывает"
+  state_broken:
+    en: "not checked"
+    ru: "не проверяется"
+  no_folder:
+    en: "Folder not found."
+    ru: "Папка не найдена."
+  looking:
+    en: "Looking for repositories…"
+    ru: "Ищу репозитории…"
+  need_git:
+    en: "A git repository is needed: Pult sees through it what changed."
+    ru: "Нужен git-репозиторий: по нему Пульт видит, что изменилось."
+  off_hint:
+    en: "Changes in this project can be made without documentation."
+    ru: "Изменения в проекте можно сделать без документации."
+  enable:
+    en: "Turn on…"
+    ru: "Включить…"
+  configure:
+    en: "Configure…"
+    ru: "Настроить…"
+  open_docs:
+    en: "Open docs/"
+    ru: "Открыть docs/"
+  restarting:
+    en: "Restarting the session…"
+    ru: "Перезапускаю сессию…"
+  after_answer:
+    en: "Takes effect after the answer"
+    ru: "Включится после ответа"
+  on_continue:
+    en: "Takes effect when you continue the session"
+    ru: "Вступит в силу при «Продолжить»"
+  after_answer_check:
+    en: "Checked after the answer."
+    ru: "Проверю после ответа."
+  no_pages_yet:
+    en: "New changes are already checked. The existing code isn’t described yet."
+    ru: "Новые изменения уже проверяются. Старый код пока не описан."
+  shared_by_subprojects:
+    en: "one setting for all subprojects of %{name}"
+    ru: "общая настройка для всех подпроектов %{name}"
+  row_owed:
+    en: "undocumented: %{count}"
+    ru: "не описано: %{count}"
+  row_faults:
+    en: "form errors: %{count}"
+    ru: "ошибки оформления: %{count}"
+  row_empty:
+    en: "no documentation"
+    ru: "нет документации"
+  more_rows:
+    en: "%{count} more"
+    ru: "Ещё %{count}"
+  fewer:
+    en: "Show fewer"
+    ru: "Свернуть"
+  more_files:
+    en: "and %{count} more"
+    ru: "и ещё %{count}"
+  writing:
+    en: "Claude is writing the documentation"
+    ru: "Claude дописывает документацию"
+  writing_file:
+    en: "Undocumented: %{file}"
+    ru: "Не описано: %{file}"
+  broken_settings:
+    en: "%{repo}: docs/.docs.toml, line %{line} can’t be read. Nothing is checked; answers aren’t held."
+    ru: "%{repo}: docs/.docs.toml, строка %{line} не читается. Проверка стоит, ответы не блокируются."
+  broken_newer:
+    en: "%{repo} follows version %{version} of the standard, this Pult knows version %{ours}. Nothing is checked."
+    ru: "%{repo} ведётся по стандарту версии %{version}, этот Пульт знает версию %{ours}. Проверка стоит."
+  broken_git:
+    en: "Couldn’t check %{repo}: %{error}"
+    ru: "Не удалось проверить %{repo}: %{error}"
+  open_file:
+    en: "Open file"
+    ru: "Открыть файл"
+  check_updates:
+    en: "Check for updates…"
+    ru: "Проверить обновления…"
+  retry:
+    en: "Try again"
+    ru: "Повторить"
+  document:
+    en: "Document"
+    ru: "Задокументировать"
+  create:
+    en: "Create documentation…"
+    ru: "Создать документацию…"
+  ask_no_session:
+    en: "Start a session first."
+    ru: "Сначала запустите сессию."
+  ask_elsewhere:
+    en: "The session is open on another computer."
+    ru: "Сессия открыта на другом компьютере."
+  ask_paused:
+    en: "The session is paused — continue it."
+    ru: "Сессия на паузе — нажмите «Продолжить»."
+  ask_not_running:
+    en: "The session isn’t running."
+    ru: "Сессия не запущена."
+  ask_busy:
+    en: "The session is answering — wait for it to finish."
+    ru: "Сессия отвечает — дождитесь конца ответа."
+  asked:
+    en: "The request was sent to the session"
+    ru: "Просьба отправлена в сессию"
+  input_not_empty:
+    en: "The session’s input line isn’t empty. Clear it and try again."
+    ru: "Строка ввода сессии не пуста. Очистите её и повторите."
+  prompt_document:
+    en: "Document the changes that are still undocumented, following the documentation standard. Start with the docs_status tool."
+    ru: "Задокументируй изменения, которые остались без документации, по стандарту документации. Начни с инструмента docs_status."
+  prompt_create:
+    en: "Write the documentation of the repositories with documentation mode, following the documentation standard: read the code, write README.md and the pages in docs/ with their covers, so that every source file is covered. A copy of the previous README.md is in .pult/backups/. Commit nothing."
+    ru: "Напиши документацию репозиториев с режимом документирования по стандарту: прочитай код, напиши README.md и страницы в docs/ с их covers так, чтобы каждый файл кода был описан. Копия прежнего README.md лежит в .pult/backups/. Ничего не коммить."
+  skips:
+    en: "Skipped with a reason: %{count}"
+    ru: "Пропуски с причиной: %{count}"
+  skips_title:
+    en: "Skipped with a reason — %{name}"
+    ru: "Пропуски с причиной — %{name}"
+  skips_kept:
+    en: "The last %{count} are kept."
+    ru: "Хранятся последние %{count}."
+  just_now:
+    en: "just now"
+    ru: "только что"
+  minutes_ago:
+    en: "%{count} min ago"
+    ru: "%{count} мин назад"
+  hours_ago:
+    en: "%{count} h ago"
+    ru: "%{count} ч назад"
+  days_ago:
+    en: "%{count} d ago"
+    ru: "%{count} дн назад"
+  setup_title:
+    en: "Documentation mode — %{name}"
+    ru: "Режим документирования — %{name}"
+  setup_body:
+    en: "Every change has to reach docs/ or get a reason why it needn’t. The documentation is in English."
+    ru: "Каждое изменение должно попасть в docs/ или получить причину, почему это не нужно. Язык — английский."
+  setup_files:
+    en: "Pult adds docs/.docs.toml and docs/README.md to each chosen repository and changes no other files. The existing code doesn’t have to be described. The session restarts."
+    ru: "В каждый выбранный репозиторий Пульт добавит docs/.docs.toml и docs/README.md. Другие файлы не изменит. Старый код описывать не потребует. Сессия перезапустится."
+  filter:
+    en: "Filter repositories"
+    ru: "Фильтр репозиториев"
+  filter_empty:
+    en: "No repositories with “%{filter}”"
+    ru: "Нет репозиториев с «%{filter}»"
+  chosen:
+    en: "%{count} of %{total} chosen"
+    ru: "Выбрано %{count} из %{total}"
+  hooks_off:
+    en: "The Claude Code settings of %{repos} switch hooks off. In Pult’s sessions they are on again — all of them, not only the documentation check."
+    ru: "В настройках %{repos} хуки Claude Code отключены. В сессиях Пульта они снова включатся — все, не только проверка документации."
+  precommit:
+    en: "Check before a commit too"
+    ru: "Проверять и перед коммитом"
+  precommit_hint:
+    en: "Catches changes made outside Pult too. Put into .git/hooks on this computer; it doesn’t go into the repository."
+    ru: "Ловит и правки, сделанные не из Пульта. Ставится в .git/hooks на этом компьютере, в репозиторий не попадает."
+  precommit_taken:
+    en: "%{repos}: there are git hooks of its own. Pult doesn’t change them: add the line by hand."
+    ru: "%{repos}: уже есть свои git-хуки. Пульт их не меняет: добавьте строку вручную."
+  copy_command:
+    en: "Copy command"
+    ru: "Скопировать команду"
+  command_copied:
+    en: "The command is in the clipboard"
+    ru: "Команда скопирована"
+  save_failed:
+    en: "Couldn’t save. %{error}. Nothing was changed."
+    ru: "Не удалось сохранить. %{error}. Ничего не изменено."
+  switch_off:
+    en: "Turn the mode off"
+    ru: "Выключить режим"
+  switch_on:
+    en: "Turn on"
+    ru: "Включить"
+  save:
+    en: "Save"
+    ru: "Сохранить"
+  switched_off:
+    en: "The mode is off. docs/ stays as it is."
+    ru: "Режим выключен. docs/ остаётся как есть."
+  create_title:
+    en: "Create documentation — %{name}?"
+    ru: "Создать документацию — %{name}?"
+  create_body:
+    en: "Claude will read the code and write README.md and the pages in docs/ following the standard. It is a long answer and uses a good part of the limit. An existing README.md is rewritten; a copy of it is kept in .pult/backups/."
+    ru: "Claude прочитает код и напишет README.md и страницы в docs/ по стандарту. Это долгий ответ и заметный расход лимита. Существующий README.md будет переписан, копия прежнего сохранится в .pult/backups/."
+  create_ok:
+    en: "Create"
+    ru: "Создать"
+  backup_failed:
+    en: "Couldn’t keep a copy of README.md: %{error}"
+    ru: "Не удалось сохранить копию README.md: %{error}"
+  fault_no_front_matter:
+    en: "no front matter"
+    ru: "нет шапки"
+  fault_no_field:
+    en: "no %{field} field"
+    ru: "нет поля %{field}"
+  fault_kind:
+    en: "kind “%{kind}” doesn’t match the folder"
+    ru: "вид «%{kind}» не подходит папке"
+  fault_title:
+    en: "title isn’t the only heading of level one"
+    ru: "title не совпадает с единственным заголовком"
+  fault_link:
+    en: "the link %{link} leads nowhere"
+    ru: "ссылка %{link} никуда не ведёт"
+  fault_long:
+    en: "%{lines} lines, at most %{limit}"
+    ru: "%{lines} строк, не больше %{limit}"
+  fault_no_docs_link:
+    en: "no link to docs/README.md"
+    ru: "нет ссылки на docs/README.md"
+  fault_covers:
+    en: "covers %{pattern} matches no file"
+    ru: "covers %{pattern} не находит файлов"
+  command:
+    en: "Documentation mode of %{name}…"
+    ru: "Режим документирования «%{name}»…"
+  menu:
+    en: "Documentation mode…"
+    ru: "Режим документирования…"
+  owed_files:
+    one:
+      en: "Undocumented: %{count} file"
+      ru: "Не описано: %{count} файл"
+    few:
+      en: "Undocumented: %{count} files"
+      ru: "Не описано: %{count} файла"
+    many:
+      en: "Undocumented: %{count} files"
+      ru: "Не описано: %{count} файлов"
+  faults:
+    one:
+      en: "%{count} form error"
+      ru: "%{count} ошибка оформления"
+    few:
+      en: "%{count} form errors"
+      ru: "%{count} ошибки оформления"
+    many:
+      en: "%{count} form errors"
+      ru: "%{count} ошибок оформления"
+  repositories:
+    one:
+      en: "%{count} repository · checked at the end of every answer"
+      ru: "%{count} репозиторий · проверка в конце каждого ответа"
+    few:
+      en: "%{count} repositories · checked at the end of every answer"
+      ru: "%{count} репозитория · проверка в конце каждого ответа"
+    many:
+      en: "%{count} repositories · checked at the end of every answer"
+      ru: "%{count} репозиториев · проверка в конце каждого ответа"
