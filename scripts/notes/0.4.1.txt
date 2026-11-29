@@ -1,0 +1,4 @@
+Documentation mode belongs to a repository now: turn it on once and every Pult session that changes that repository keeps its docs/ up to date, on every computer
+The Documentation card lists the repositories the session changed; the check before a commit and turning the mode off are in the "…" menu of a row
+Documentation debt moves to another computer together with the session's code
+Settings → Models no longer has a submenu in the sidebar
