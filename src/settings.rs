@@ -1215,11 +1215,15 @@ impl SettingsView {
                         move |on, cx| {
                             let Some(view) = write.upgrade() else { return };
                             let Some(window) = cx.active_window() else { return };
-                            let _ = window.update(cx, |_, window, cx| {
-                                view.update(cx, |this, cx| {
-                                    let fuckmode = this.fclaude.settings.fuckmode;
-                                    this.fclaude_set(on, fuckmode, window, cx)
-                                })
+                            // The switch reports the click while the settings window is being updated, and updating
+                            // that window again from here fails silently. Run it once the current update is done.
+                            cx.defer(move |cx| {
+                                let _ = window.update(cx, |_, window, cx| {
+                                    view.update(cx, |this, cx| {
+                                        let fuckmode = this.fclaude.settings.fuckmode;
+                                        this.fclaude_set(on, fuckmode, window, cx)
+                                    })
+                                });
                             });
                         },
                     ),
