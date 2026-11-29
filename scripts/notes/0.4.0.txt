@@ -1,0 +1,4 @@
+Documentation mode: turn it on for a project and its repositories, and changes of the code have to reach docs/ or get a written reason; what slips through is shown as debt
+Optional check before a commit, for changes made outside Pult
+One documentation standard: how-to, reference, explanation and tutorials, a short README, pages tied to the code they describe
+Sessions no longer stop to offer plugins: languages are switched on in Settings → Languages
