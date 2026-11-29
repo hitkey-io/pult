@@ -6,7 +6,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar, WindowExt as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    button::{Button, ButtonGroup, ButtonVariant, ButtonVariants as _},
+    progress::Progress,
     h_flex,
     alert::Alert,
     input::{Input, InputEvent, InputState, OtpEvent, OtpInput, OtpState},
@@ -20,7 +21,9 @@ use gpui_kit::{
     Styled as _, Subscription, WeakEntity, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px, size,
 };
 use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::base::Selectable as _;
 
+use crate::fclaude;
 use crate::i18n::{LangPref, count, t};
 use crate::lsp;
 use crate::models;
@@ -86,6 +89,27 @@ struct LanguagesUi {
     errors: std::collections::HashMap<&'static str, lsp::Failure>,
 }
 
+/// The "Fuck Claude" page: what this computer chose and has, the newest published build, an install in progress.
+struct FclaudeUi {
+    settings: fclaude::Settings,
+    present: bool,
+    latest: Option<fclaude::Build>,
+    checking: bool,
+    failure: Option<fclaude::Failure>,
+    install: Option<FclaudeInstall>,
+}
+
+/// An install or update on its way: bytes received of the build's size, the cancel flag, checking once downloaded.
+struct FclaudeInstall {
+    received: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    total: u64,
+    first: bool,
+}
+
+/// The index of the "Fuck Claude" page.
+pub const FCLAUDE_PAGE: usize = 5;
+
 /// The index of the "Models" page: Settings opened from the chip in the title bar lands on it.
 pub const MODELS_PAGE: usize = 1;
 
@@ -94,6 +118,7 @@ pub struct SettingsView {
     sync: SyncUi,
     models: ModelsUi,
     languages: LanguagesUi,
+    fclaude: FclaudeUi,
     /// The page the window was opened on.
     start_page: SelectIndex,
     _subscriptions: Vec<Subscription>,
@@ -912,6 +937,381 @@ impl SettingsView {
         self.workspace.update(cx, |workspace, cx| workspace.restart_for_tools(cx)).unwrap_or_default()
     }
 
+    /// Read what is published (and what is on disk) again.
+    fn fclaude_check(&mut self, cx: &mut Context<Self>) {
+        if self.fclaude.checking {
+            return;
+        }
+        self.fclaude.checking = true;
+        self.fclaude.failure = self.fclaude.failure.filter(|failure| *failure != fclaude::Failure::NoNetwork);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let latest = cx.background_spawn(async { fclaude::latest() }).await;
+            let _ = this.update(cx, |this, cx| {
+                let data = sync::Paths::real().app;
+                this.fclaude.checking = false;
+                this.fclaude.settings = fclaude::settings(&data);
+                this.fclaude.present = fclaude::present(&data);
+                match latest {
+                    Ok(build) => this.fclaude.latest = Some(build),
+                    Err(failure) => {
+                        if !this.fclaude.present {
+                            this.fclaude.failure = Some(failure);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Install the newest build, or update to it.
+    fn fclaude_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fclaude.install.is_some() {
+            return;
+        }
+        let Some(build) = self.fclaude.latest.clone() else {
+            self.fclaude_check(cx);
+            return;
+        };
+        let first = !self.fclaude.present;
+        let received = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.fclaude.failure = None;
+        self.fclaude.install = Some(FclaudeInstall { received: received.clone(), cancel: cancel.clone(), total: build.size, first });
+        cx.notify();
+        // The progress bar moves while the download runs.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                let going = this.update(cx, |this, cx| {
+                    cx.notify();
+                    this.fclaude.install.is_some()
+                });
+                if !matches!(going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn_in(window, async move |this, cx| {
+            let data = sync::Paths::real().app;
+            let result = cx
+                .background_spawn({
+                    let build = build.clone();
+                    async move { fclaude::install(&data, &build, &received, &cancel) }
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let data = sync::Paths::real().app;
+                this.fclaude.install = None;
+                this.fclaude.settings = fclaude::settings(&data);
+                this.fclaude.present = fclaude::present(&data);
+                match result {
+                    Ok(()) if first => window.push_notification(tr!("fclaude.installed", version = build.version), cx),
+                    Ok(()) => {
+                        let restarted = this.fclaude_restart(cx);
+                        window.push_notification(restart_note(tr!("fclaude.updated", version = build.version), "fclaude.restart_lead", restarted), cx)
+                    }
+                    Err(fclaude::Failure::Cancelled) => {}
+                    Err(failure) => this.fclaude.failure = Some(failure),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn fclaude_restart(&mut self, cx: &mut Context<Self>) -> (usize, usize) {
+        self.workspace.update(cx, |workspace, cx| workspace.fclaude_changed(cx)).unwrap_or_default()
+    }
+
+    /// Change what sessions start with: on/off, the mode. Running sessions restart.
+    fn fclaude_set(&mut self, enabled: bool, fuckmode: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let data = sync::Paths::real().app;
+        let mut settings = fclaude::settings(&data);
+        if (settings.enabled, settings.fuckmode) == (enabled, fuckmode) {
+            return;
+        }
+        let mode_changed = settings.fuckmode != fuckmode;
+        settings.enabled = enabled;
+        settings.fuckmode = fuckmode;
+        if let Err(error) = fclaude::save_settings(&data, &settings) {
+            window.push_notification(gpui_kit::component::notification::Notification::error(error), cx);
+            return;
+        }
+        self.fclaude.settings = settings;
+        let restarted = self.fclaude_restart(cx);
+        let head = if !enabled {
+            t("fclaude.now_claude").to_string()
+        } else if mode_changed {
+            if fuckmode { t("fclaude.now_fuckmode").to_string() } else { t("fclaude.now_normal").to_string() }
+        } else {
+            t("fclaude.now_fclaude").to_string()
+        };
+        window.push_notification(restart_note(head, "fclaude.restart_lead", restarted), cx);
+        cx.notify();
+    }
+
+    fn fclaude_remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let data = sync::Paths::real().app;
+        if let Err(error) = fclaude::remove(&data) {
+            window.push_notification(gpui_kit::component::notification::Notification::error(error), cx);
+            return;
+        }
+        let was_on = self.fclaude.settings.enabled;
+        self.fclaude.settings = fclaude::settings(&data);
+        self.fclaude.present = false;
+        let restarted = if was_on { self.fclaude_restart(cx) } else { (0, 0) };
+        window.push_notification(restart_note(t("fclaude.removed").to_string(), "fclaude.restart_lead", restarted), cx);
+        cx.notify();
+    }
+
+    fn fclaude_page(&self, cx: &mut Context<Self>) -> SettingPage {
+        let view = cx.entity().downgrade();
+        let ui = &self.fclaude;
+        let settings = ui.settings.clone();
+        let present = ui.present;
+        let checking = ui.checking;
+        let failure = ui.failure;
+        let latest = ui.latest.clone();
+        let installing = ui.install.as_ref().map(|install| {
+            let received = install.received.load(std::sync::atomic::Ordering::Relaxed);
+            (received, install.total, install.first)
+        });
+        let progress = self.workspace.upgrade().map(|workspace| workspace.read(cx).fclaude_progress()).unwrap_or_default();
+        let mut group = SettingGroup::new().item(SettingItem::render(|_, _, cx| {
+            div().text_sm().text_color(cx.theme().muted_foreground).child(t("fclaude.intro"))
+        }));
+        // The program is gone though it was installed and on: sessions run on Claude Code meanwhile.
+        if !present && settings.enabled {
+            group = group.item(SettingItem::render(|_, _, cx| warning(t("fclaude.missing").into(), cx).into_any_element()));
+        }
+        // The version row: what is installed or can be, the install on its way, a failure.
+        let (title, line): (&'static str, SharedString) = match (installing, present) {
+            (Some((received, total, _)), _) if received < total => (
+                t("fclaude.downloading"),
+                tr!("fclaude.downloaded", got = megabytes(received), size = megabytes(total)).into(),
+            ),
+            (Some(_), _) => (t("fclaude.installing"), t("fclaude.checking_build").into()),
+            (None, true) => (
+                t("fclaude.version"),
+                match (settings.version.as_deref(), latest.as_ref()) {
+                    (Some(have), Some(build)) if fclaude::newer(&build.version, have) => {
+                        tr!("fclaude.version_newer", have = have, new = build.version).into()
+                    }
+                    (Some(have), Some(_)) => tr!("fclaude.version_latest", have = have).into(),
+                    (Some(have), None) => have.to_string().into(),
+                    (None, _) => t("fclaude.version_unknown").into(),
+                },
+            ),
+            (None, false) => (
+                t("fclaude.not_installed"),
+                match (&latest, checking) {
+                    (Some(build), _) => tr!("fclaude.to_install", version = build.version, size = megabytes(build.size)).into(),
+                    (None, true) => t("fclaude.checking_version").into(),
+                    (None, false) => SharedString::default(),
+                },
+            ),
+        };
+        let spinning = matches!(installing, Some((received, total, _)) if received >= total) || (checking && latest.is_none() && !present);
+        let downloading = installing.filter(|(received, total, _)| received < total);
+        let update_ready = present && latest.as_ref().zip(settings.version.as_deref()).is_some_and(|(build, have)| fclaude::newer(&build.version, have));
+        let failure_text: Option<SharedString> = failure.map(|failure| fclaude_failure(failure).into());
+        let (act, cancel) = (view.clone(), view.clone());
+        group = group.item(SettingItem::render(move |_, _, cx| {
+            let (act, cancel) = (act.clone(), cancel.clone());
+            let muted = cx.theme().muted_foreground;
+            let button = if downloading.is_some() {
+                Some(
+                    Button::new("fclaude-cancel").outline().label(t("common.cancel")).on_click(move |_, _, cx| {
+                        let _ = cancel.update(cx, |this, cx| {
+                            if let Some(install) = &this.fclaude.install {
+                                install.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                            cx.notify();
+                        });
+                    }),
+                )
+            } else if installing.is_some() {
+                Some(Button::new("fclaude-cancel").outline().label(t("common.cancel")).disabled(true))
+            } else if !present || update_ready || failure_text.is_some() {
+                let label = match (present, failure_text.is_some(), settings.enabled) {
+                    (_, true, _) => t("lsp.retry"),
+                    (true, false, _) => t("fclaude.update"),
+                    (false, false, true) => t("fclaude.reinstall"),
+                    (false, false, false) => t("fclaude.install"),
+                };
+                let primary = !present && failure_text.is_none();
+                let button = Button::new("fclaude-install").label(label).on_click(move |_, window, cx| {
+                    let _ = act.update(cx, |this, cx| {
+                        if this.fclaude.latest.is_none() || this.fclaude.failure == Some(fclaude::Failure::NoNetwork) {
+                            this.fclaude.failure = None;
+                            this.fclaude_check(cx);
+                        } else {
+                            this.fclaude_install(window, cx);
+                        }
+                    });
+                });
+                Some(if primary { button.primary() } else { button.outline() })
+            } else {
+                None
+            };
+            v_flex()
+                .w_full()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Label::new(title).text_sm())
+                                .when(!line.is_empty(), |this| {
+                                    this.child(
+                                        h_flex()
+                                            .items_start()
+                                            .gap_1p5()
+                                            .text_sm()
+                                            .text_color(muted)
+                                            .when(spinning, |row| row.child(div().mt_0p5().child(Spinner::new().small())))
+                                            .child(div().flex_1().min_w_0().child(line.clone())),
+                                    )
+                                })
+                                .when_some(downloading, |this, (received, total, _)| {
+                                    let value = if total == 0 { 0. } else { received as f32 * 100. / total as f32 };
+                                    this.child(div().mt_1().w(px(220.)).child(Progress::new("fclaude-progress").value(value)))
+                                }),
+                        )
+                        .children(button),
+                )
+                .when_some(failure_text.clone(), |this, text| this.child(problem(text, cx)))
+                .into_any_element()
+        }));
+        if update_ready && settings.enabled {
+            group = group.item(SettingItem::render(|_, _, cx| {
+                div().text_sm().text_color(cx.theme().muted_foreground).child(t("fclaude.update_restarts")).into_any_element()
+            }));
+        }
+        if present {
+            let (total, done, waiting) = progress;
+            let restarting = done < total;
+            let hint: SharedString = if !settings.enabled {
+                t("fclaude.switch_hint").into()
+            } else {
+                count(total as u64, "fclaude.through").into()
+            };
+            let (read, write) = (view.clone(), view.clone());
+            group = group.item(
+                SettingItem::new(
+                    t("fclaude.switch"),
+                    SettingField::switch(
+                        move |cx| read.upgrade().is_some_and(|view| view.read(cx).fclaude.settings.enabled),
+                        move |on, cx| {
+                            let Some(view) = write.upgrade() else { return };
+                            let Some(window) = cx.active_window() else { return };
+                            let _ = window.update(cx, |_, window, cx| {
+                                view.update(cx, |this, cx| {
+                                    let fuckmode = this.fclaude.settings.fuckmode;
+                                    this.fclaude_set(on, fuckmode, window, cx)
+                                })
+                            });
+                        },
+                    ),
+                )
+                .description(if settings.enabled && restarting { SharedString::default() } else { hint }),
+            );
+            if settings.enabled && restarting {
+                let line: SharedString = if waiting > 0 {
+                    tr!("fclaude.restarting_wait", done = done, total = total, waiting = waiting).into()
+                } else {
+                    tr!("fclaude.restarting", done = done, total = total).into()
+                };
+                group = group.item(SettingItem::render(move |_, _, cx| {
+                    h_flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(Spinner::new().small())
+                        .child(line.clone())
+                        .into_any_element()
+                }));
+            }
+            if settings.enabled {
+                let mode = view.clone();
+                let fuckmode = settings.fuckmode;
+                group = group.item(SettingItem::render(move |_, _, cx| {
+                    let mode = mode.clone();
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Label::new(t("fclaude.mode")).text_sm())
+                                .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("fclaude.mode_hint"))),
+                        )
+                        .child(
+                            ButtonGroup::new("fclaude-mode")
+                                .outline()
+                                .disabled(restarting)
+                                .child(Button::new("fclaude-mode-normal").label(t("fclaude.normal")).selected(!fuckmode))
+                                .child(Button::new("fclaude-mode-fuck").label(t("fclaude.fuckmode")).selected(fuckmode))
+                                .on_click(move |selected: &Vec<usize>, window, cx| {
+                                    let fuckmode = selected.contains(&1);
+                                    let _ = mode.update(cx, |this, cx| this.fclaude_set(true, fuckmode, window, cx));
+                                }),
+                        )
+                        .into_any_element()
+                }));
+            }
+            let remove = view.clone();
+            group = group.item(SettingItem::render(move |_, _, cx| {
+                let remove = remove.clone();
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Label::new(t("fclaude.remove_row")).text_sm())
+                            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("fclaude.remove_hint"))),
+                    )
+                    .child(Button::new("fclaude-remove").outline().label(t("fclaude.remove")).on_click(move |_, window, cx| {
+                        let view = remove.clone();
+                        window.open_alert_dialog(cx, move |alert, _, _| {
+                            let view = view.clone();
+                            alert
+                                .title(t("fclaude.remove_title"))
+                                .description(t("fclaude.remove_body"))
+                                .show_cancel(true)
+                                .cancel_text(t("common.cancel"))
+                                .ok_text(t("fclaude.remove_ok"))
+                                .ok_variant(ButtonVariant::Danger)
+                                .on_ok(move |_, window, cx| {
+                                    let _ = view.update(cx, |this, cx| this.fclaude_remove(window, cx));
+                                    true
+                                })
+                        });
+                    }))
+                    .into_any_element()
+            }));
+        }
+        SettingPage::new(t("fclaude.page")).icon(Icon::new(AssetIcon::FlaskConical)).group(group)
+    }
+
     fn languages_page(&self, cx: &mut Context<Self>) -> SettingPage {
         let view = cx.entity().downgrade();
         let mut group = SettingGroup::new().item(SettingItem::render(|_, _, cx| {
@@ -1283,7 +1683,7 @@ fn bare_address(address: &str) -> String {
 /// What failed and what to do about it — a line under the field it belongs to.
 /// An icon next to the color: the error reads even without color.
 /// The install or removal message, with how many sessions restart now and after their turn.
-fn restart_note(head: String, key: &str, (now, later): (usize, usize)) -> String {
+fn restart_note(head: String, key: &'static str, (now, later): (usize, usize)) -> String {
     if now + later == 0 {
         return head;
     }
@@ -1292,7 +1692,7 @@ fn restart_note(head: String, key: &str, (now, later): (usize, usize)) -> String
         (0, later) => tr!("lsp.restart_later", later = later),
         (now, later) => tr!("lsp.restart_both", now = now, later = later),
     };
-    let lead = if key == "lsp.restart_drop" { t("lsp.restart_drop") } else { t("lsp.restart_pick") };
+    let lead = t(key);
     format!("{head} {lead}: {tail}.")
 }
 
@@ -1335,6 +1735,33 @@ fn failure_text(language: &lsp::Language, failure: &lsp::Failure) -> SharedStrin
         lsp::Failure::Io(line) => tr!("lsp.io_failed", line = line),
     }
     .into()
+}
+
+/// A warning line: the icon in the warning color, the text in the normal one (yellow text doesn't read on white).
+fn warning(text: SharedString, cx: &App) -> impl IntoElement {
+    h_flex()
+        .items_start()
+        .gap_1p5()
+        .text_sm()
+        .child(Icon::new(AssetIcon::TriangleAlert).small().mt_0p5().text_color(cx.theme().warning))
+        .child(div().flex_1().min_w_0().child(text))
+}
+
+fn fclaude_failure(failure: fclaude::Failure) -> &'static str {
+    match failure {
+        fclaude::Failure::NoNetwork => t("fclaude.fail_network"),
+        fclaude::Failure::Interrupted => t("fclaude.fail_interrupted"),
+        fclaude::Failure::Mismatch => t("fclaude.fail_mismatch"),
+        fclaude::Failure::Disk => t("fclaude.fail_disk"),
+        fclaude::Failure::WontRun => t("fclaude.fail_wont_run"),
+        fclaude::Failure::Cancelled => "",
+    }
+}
+
+/// Megabytes with one decimal, as in the update window.
+fn megabytes(bytes: u64) -> String {
+    let value = bytes as f64 / 1_048_576.;
+    crate::i18n::decimal(&tr!("update.megabytes", value = value : {:.1}))
 }
 
 fn problem(text: SharedString, cx: &App) -> impl IntoElement {
@@ -1413,7 +1840,7 @@ fn start_page(requested: Option<usize>) -> SelectIndex {
 
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pages = [self.general(cx), self.models_page(cx), self.languages_page(cx), self.folders(), self.sync_page(cx)];
+        let pages = [self.general(cx), self.models_page(cx), self.languages_page(cx), self.folders(), self.sync_page(cx), self.fclaude_page(cx)];
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -1489,6 +1916,14 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
                 sync: SyncUi { address, phase, busy: false, pushing: false, error: None, server: None, ticks: 0, sent_at: 0 },
                 models: ModelsUi { key, check: Check::Idle, connecting: false, shell_env: false },
                 languages: LanguagesUi { statuses: None, busy: Default::default(), errors: Default::default() },
+                fclaude: FclaudeUi {
+                    settings: fclaude::settings(&sync::Paths::real().app),
+                    present: fclaude::present(&sync::Paths::real().app),
+                    latest: None,
+                    checking: false,
+                    failure: None,
+                    install: None,
+                },
                 start_page: start_page(page),
                 _subscriptions: subscriptions,
             };
@@ -1503,6 +1938,7 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
             .detach();
             view.sync_refresh(cx);
             view.languages_refresh(cx);
+            view.fclaude_check(cx);
             if !preset.is_empty() && matches!(view.sync.phase, Phase::Off) {
                 view.sync_connect(window, cx);
             }

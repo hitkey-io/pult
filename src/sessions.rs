@@ -65,6 +65,12 @@ pub struct Agent {
     /// What the session waits for when its status is `waiting` (`input needed`…), from the live registry.
     #[serde(skip)]
     pub waiting_for: Option<String>,
+    /// The program behind the session when it isn't Claude Code itself: `fclaude` (its record says so).
+    #[serde(skip)]
+    pub engine: Option<String>,
+    /// What answers in that program: `normal` or `fuckmode`.
+    #[serde(skip)]
+    pub mode: Option<String>,
 }
 
 impl Agent {
@@ -99,6 +105,8 @@ impl Agent {
             }
         }
         self.waiting_for = live.waiting_for.clone().filter(|_| self.status.as_deref() == Some("waiting"));
+        self.engine = live.engine.clone();
+        self.mode = live.mode.clone();
         if live.name.is_some() {
             self.name = live.name.clone();
         }
@@ -142,6 +150,13 @@ pub struct Live {
     /// `interactive` — a `claude` in a terminal (Pult's or another one), `bg` — a background session.
     pub kind: String,
     pub cwd: Option<PathBuf>,
+    /// `fclaude` when Fuck Claude runs the session; Claude Code writes no such field.
+    pub engine: Option<String>,
+    /// Fuck Claude's mode: `normal` or `fuckmode`.
+    pub mode: Option<String>,
+    /// Processes this one started to run the same conversation (Fuck Claude's `claude` for a turn): not a second
+    /// window on it.
+    pub children: Vec<u32>,
 }
 
 fn parse_live(bytes: &[u8]) -> Option<(u32, Live)> {
@@ -158,8 +173,30 @@ fn parse_live(bytes: &[u8]) -> Option<(u32, Live)> {
             proc_start: text("procStart").unwrap_or_default(),
             kind: text("kind").unwrap_or_default(),
             cwd: text("cwd").map(PathBuf::from),
+            engine: text("engine"),
+            mode: text("mode"),
+            children: value
+                .get("childPids")
+                .and_then(serde_json::Value::as_array)
+                .map(|pids| pids.iter().filter_map(|pid| u32::try_from(pid.as_u64()?).ok()).collect())
+                .unwrap_or_default(),
         },
     ))
+}
+
+/// Leave out the records of processes another record started for the same conversation (`childPids`): the
+/// `claude` Fuck Claude runs a turn with writes a record of its own.
+fn without_children(mut live: HashMap<u32, Live>) -> HashMap<u32, Live> {
+    let children: Vec<(u32, String)> = live
+        .values()
+        .flat_map(|parent| parent.children.iter().map(move |child| (*child, parent.session_id.clone())))
+        .collect();
+    for (child, session) in children {
+        if live.get(&child).is_some_and(|record| record.session_id == session) {
+            live.remove(&child);
+        }
+    }
+    live
 }
 
 /// The live registry: running processes by pid. Dead ones (a file left behind by a crash) are left out.
@@ -170,12 +207,13 @@ pub fn live_sessions() -> HashMap<u32, Live> {
     let Ok(entries) = fs::read_dir(dir) else {
         return HashMap::new();
     };
-    entries
+    let live = entries
         .filter_map(Result::ok)
         .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "json"))
         .filter_map(|entry| parse_live(&fs::read(entry.path()).ok()?))
         .filter(|(pid, _)| alive(*pid))
-        .collect()
+        .collect();
+    without_children(live)
 }
 
 /// The running sessions as `Agent`s, from the live registry alone: every `claude` process, Pult's and others'.
@@ -1109,6 +1147,18 @@ mod activity_tests {
     /// A real clone of an existing session: `PULT_CLONE_DIR=<trusted folder> PULT_CLONE_SOURCE=<session id>
     /// cargo test live_clone -- --ignored --nocapture`. Starts the copy in the background and stops it again.
     #[test]
+    fn a_turn_s_own_claude_is_not_a_second_window() {
+        let record = |pid: u32, session: &str, children: &str| {
+            parse_live(format!(r#"{{"pid":{pid},"sessionId":"{session}","engine":"fclaude","mode":"normal","childPids":[{children}]}}"#).as_bytes()).unwrap()
+        };
+        let live: HashMap<u32, Live> = [record(10, "s", "11"), record(11, "s", ""), record(12, "other", ""), record(13, "t", "12")].into();
+        let left = without_children(live);
+        assert!(left.contains_key(&10) && !left.contains_key(&11), "the turn's claude of the same conversation goes");
+        assert!(left.contains_key(&12), "a child of another conversation is a real window");
+        assert_eq!((left[&10].engine.as_deref(), left[&10].mode.as_deref()), (Some("fclaude"), Some("normal")));
+    }
+
+    #[test]
     fn the_registry_is_fresher_than_the_list() {
         let live = |status: &str| Live {
             session_id: "s".into(),
@@ -1118,6 +1168,9 @@ mod activity_tests {
             proc_start: String::new(),
             kind: "interactive".into(),
             cwd: None,
+            engine: None,
+            mode: None,
+            children: Vec::new(),
         };
         // The list still says the turn is done; the process says it began another.
         let mut agent = Agent { pid: Some(5), status: Some("idle".into()), state: Some("done".into()), ..Agent::default() };

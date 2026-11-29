@@ -2255,3 +2255,176 @@ docs:
     many:
       en: "%{count} form errors"
       ru: "%{count} ошибок оформления"
+fclaude:
+  page:
+    en: "Fuck Claude"
+    ru: "Fuck Claude"
+  name:
+    en: "Fuck Claude"
+    ru: "Fuck Claude"
+  claude_code:
+    en: "Claude Code"
+    ru: "Claude Code"
+  intro:
+    en: "An experimental stand-in for Claude Code's terminal program. Pult's sessions start through it, and in Fuckmode its own agent answers, without Claude Code. It isn't made by Anthropic: some things may work differently or break. Install it at your own risk."
+    ru: "Экспериментальная замена терминала Claude Code. Сессии Пульта запускаются через него, а в режиме Fuckmode отвечает его собственный агент — без Claude Code. Это не продукт Anthropic: что-то может работать иначе или сломаться. Ставите на свой страх и риск."
+  not_installed:
+    en: "Not installed"
+    ru: "Не установлен"
+  to_install:
+    en: "Version %{version} · %{size}"
+    ru: "Версия %{version} · %{size}"
+  checking_version:
+    en: "Checking the latest version…"
+    ru: "Узнаю версию…"
+  install:
+    en: "Install"
+    ru: "Установить"
+  reinstall:
+    en: "Install again"
+    ru: "Установить заново"
+  update:
+    en: "Update"
+    ru: "Обновить"
+  downloading:
+    en: "Downloading Fuck Claude"
+    ru: "Скачиваю Fuck Claude"
+  downloaded:
+    en: "%{got} of %{size}"
+    ru: "%{got} из %{size}"
+  installing:
+    en: "Installing"
+    ru: "Устанавливаю"
+  checking_build:
+    en: "Checking and installing…"
+    ru: "Проверяю и ставлю…"
+  version:
+    en: "Version"
+    ru: "Версия"
+  version_latest:
+    en: "%{have} · latest"
+    ru: "%{have} · последняя"
+  version_newer:
+    en: "%{have} · %{new} is available"
+    ru: "%{have} · доступна %{new}"
+  version_unknown:
+    en: "Installed"
+    ru: "Установлен"
+  update_restarts:
+    en: "Sessions on Fuck Claude restart after the update."
+    ru: "Сессии на Fuck Claude перезапустятся после обновления."
+  missing:
+    en: "Fuck Claude isn't found — sessions start through Claude Code."
+    ru: "Fuck Claude не найден — сессии запускаются через Claude Code."
+  fail_network:
+    en: "Couldn't find out the latest version. Check your internet connection."
+    ru: "Не удалось узнать последнюю версию. Проверьте подключение к интернету."
+  fail_interrupted:
+    en: "The download broke off. Nothing was installed — try again."
+    ru: "Скачивание оборвалось. Ничего не установлено — попробуйте ещё раз."
+  fail_mismatch:
+    en: "The downloaded file doesn't match the published one. Nothing was installed — try again."
+    ru: "Скачанный файл не совпал с опубликованным. Ничего не установлено — попробуйте ещё раз."
+  fail_disk:
+    en: "Couldn't write into Pult's folder: no space or no rights. Nothing was installed."
+    ru: "Не удалось записать файл в папку Пульта: нет места или прав. Ничего не установлено."
+  fail_wont_run:
+    en: "The downloaded program doesn't start. Nothing was installed."
+    ru: "Скачанная программа не запускается. Ничего не установлено."
+  switch:
+    en: "Start sessions through Fuck Claude"
+    ru: "Запускать сессии через Fuck Claude"
+  switch_hint:
+    en: "Turn it on to choose the mode: normal or Fuckmode, for all sessions at once."
+    ru: "Включите — появится выбор режима: обычный или Fuckmode, для всех сессий сразу."
+  through:
+    one:
+      en: "%{count} session runs through Fuck Claude."
+      ru: "Через Fuck Claude идёт %{count} сессия."
+    few:
+      en: "%{count} sessions run through Fuck Claude."
+      ru: "Через Fuck Claude идут %{count} сессии."
+    many:
+      en: "%{count} sessions run through Fuck Claude."
+      ru: "Через Fuck Claude идут %{count} сессий."
+  restarting:
+    en: "Restarting sessions: %{done} of %{total}"
+    ru: "Перезапускаю сессии: %{done} из %{total}"
+  restarting_wait:
+    en: "Restarting sessions: %{done} of %{total} · %{waiting} waiting for the turn to end"
+    ru: "Перезапускаю сессии: %{done} из %{total} · ждут конца ответа: %{waiting}"
+  mode:
+    en: "Mode"
+    ru: "Режим"
+  mode_hint:
+    en: "Normal — the installed Claude Code answers. Fuckmode — Fuck Claude's own agent, without Claude Code. For all sessions at once."
+    ru: "Обычный — отвечает установленный Claude Code. Fuckmode — свой агент Fuck Claude, без Claude Code. Для всех сессий сразу."
+  normal:
+    en: "Normal"
+    ru: "Обычный"
+  fuckmode:
+    en: "Fuckmode"
+    ru: "Fuckmode"
+  remove_row:
+    en: "Remove Fuck Claude"
+    ru: "Удалить Fuck Claude"
+  remove_hint:
+    en: "Sessions go back to Claude Code."
+    ru: "Сессии вернутся на Claude Code."
+  remove:
+    en: "Remove…"
+    ru: "Удалить…"
+  remove_title:
+    en: "Remove Fuck Claude?"
+    ru: "Удалить Fuck Claude?"
+  remove_body:
+    en: "Sessions on it restart through Claude Code. Fuck Claude's settings (~/.forgecode) stay."
+    ru: "Сессии на нём перезапустятся через Claude Code. Настройки Fuck Claude (~/.forgecode) останутся."
+  remove_ok:
+    en: "Remove"
+    ru: "Удалить"
+  removed:
+    en: "Fuck Claude removed."
+    ru: "Fuck Claude удалён."
+  installed:
+    en: "Fuck Claude %{version} installed. Turn it on to start sessions through it."
+    ru: "Fuck Claude %{version} установлен. Включите его, чтобы сессии запускались через него."
+  updated:
+    en: "Fuck Claude updated to %{version}."
+    ru: "Fuck Claude обновлён до %{version}."
+  update_available:
+    en: "Fuck Claude %{version} is available — Settings → Fuck Claude."
+    ru: "Доступна версия Fuck Claude %{version} — Настройки → Fuck Claude."
+  now_fclaude:
+    en: "Sessions start through Fuck Claude."
+    ru: "Сессии запускаются через Fuck Claude."
+  now_claude:
+    en: "Sessions start through Claude Code."
+    ru: "Сессии запускаются через Claude Code."
+  now_fuckmode:
+    en: "Fuckmode is on."
+    ru: "Fuckmode включён."
+  now_normal:
+    en: "Fuckmode is off."
+    ru: "Fuckmode выключен."
+  restart_lead:
+    en: "Restarting sessions"
+    ru: "Перезапускаю сессии"
+  fell_back:
+    en: "Fuck Claude isn't found — “%{name}” started through Claude Code."
+    ru: "Fuck Claude не найден — «%{name}» запущена через Claude Code."
+  process_fuckmode:
+    en: "Fuck Claude · Fuckmode"
+    ru: "Fuck Claude · Fuckmode"
+  after_turn:
+    en: "switches after the turn"
+    ru: "перейдёт после ответа"
+  palette_on:
+    en: "Turn Fuckmode on"
+    ru: "Включить Fuckmode"
+  palette_off:
+    en: "Turn Fuckmode off"
+    ru: "Выключить Fuckmode"
+  palette_settings:
+    en: "Fuck Claude settings…"
+    ru: "Настройки Fuck Claude…"

@@ -172,6 +172,8 @@ pub struct Workspace {
     /// Projects whose session restarts as soon as its turn ends: a language server was installed or removed,
     /// and Claude Code reads plugins and rules only when a session starts.
     restart_when_free: HashSet<String>,
+    /// How new sessions start (Settings → Fuck Claude), read when it changes, not on every frame.
+    pub(crate) fclaude_engine: crate::fclaude::Engine,
     /// Error from the last session start — shown in the placeholder.
     errors: HashMap<String, (Failure, String)>,
     /// Session started right in the project terminal (the folder wasn't trusted yet, or a pick from
@@ -302,6 +304,7 @@ impl Workspace {
             memory: HashMap::new(),
             starting: HashSet::new(),
             restart_when_free: HashSet::new(),
+            fclaude_engine: crate::fclaude::engine(&crate::sync::Paths::real().app),
             program_status: HashMap::new(),
             errors: HashMap::new(),
             pending_bind: HashMap::new(),
@@ -432,6 +435,36 @@ impl Workspace {
             this.reload();
         }
         this.refresh_models();
+        // A newer Fuck Claude build: said once a launch and then once a day, while it is installed.
+        cx.spawn(async move |this, cx| {
+            let mut told: Option<String> = None;
+            loop {
+                cx.background_executor().timer(Duration::from_secs(20)).await;
+                let newer = cx
+                    .background_spawn(async {
+                        let data = crate::sync::Paths::real().app;
+                        let have = crate::fclaude::settings(&data).version?;
+                        if !crate::fclaude::present(&data) {
+                            return None;
+                        }
+                        let build = crate::fclaude::latest().ok()?;
+                        crate::fclaude::newer(&build.version, &have).then_some(build.version)
+                    })
+                    .await;
+                if let Some(version) = newer.filter(|version| told.as_ref() != Some(version)) {
+                    let note = tr!("fclaude.update_available", version = version);
+                    told = Some(version);
+                    if this.update(cx, |this, cx| {
+                        this.notices.push(Notification::info(note));
+                        cx.notify();
+                    }).is_err() {
+                        break;
+                    }
+                }
+                cx.background_executor().timer(Duration::from_secs(24 * 3600)).await;
+            }
+        })
+        .detach();
         this
     }
 
@@ -1636,7 +1669,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             // A session that went on in a worktree of the project (`.claude/worktrees/<task>`, Pult 0.2 and older)
             // starts there: Claude Code looks for the conversation in the folder it starts in.
-            let (cwd, launch) = cx
+            let (cwd, launch, fell_back) = cx
                 .background_spawn(async move {
                     let transcript = match start {
                         sessions::Start::Resume => sessions::transcript_path(&folder, &session),
@@ -1652,7 +1685,16 @@ impl Workspace {
                     if let Some(model) = sessions::model_override(last.as_deref(), provider, sessions::chosen_model().as_deref()) {
                         args.extend(["--model".to_string(), model]);
                     }
-                    (cwd.unwrap_or(folder), sessions::launch(args))
+                    // Through Fuck Claude when it is on (Settings → Fuck Claude); its program gone — on Claude Code.
+                    let data = crate::sync::Paths::real().app;
+                    let launch = sessions::launch(args);
+                    let (launch, fell_back) = match crate::fclaude::engine(&data) {
+                        crate::fclaude::Engine::Fclaude { fuckmode } => {
+                            (crate::fclaude::wrap(launch, &crate::fclaude::program(&data), fuckmode), false)
+                        }
+                        crate::fclaude::Engine::Claude => (launch, crate::fclaude::settings(&data).enabled),
+                    };
+                    (cwd.unwrap_or(folder), launch, fell_back)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -1665,6 +1707,9 @@ impl Workspace {
                 match this.terminal.update(cx, |terminal, cx| terminal.run(&id, cwd, launch, cx)) {
                     Some(pid) => {
                         this.procs.insert(id.clone(), pid);
+                        if fell_back && let Some(project) = this.project(&id) {
+                            this.notices.push(Notification::warning(tr!("fclaude.fell_back", name = project.title())));
+                        }
                     }
                     None => {
                         this.errors.insert(id.clone(), (failure, t("workspace.terminal_couldn_t_start").to_string()));
@@ -2130,6 +2175,62 @@ impl Workspace {
             return false;
         }
         self.runs_here(project.id())
+    }
+
+    /// Settings → Fuck Claude changed how sessions start (on, off, the mode, a new build): the running sessions
+    /// restart through the new program — idle ones now, the others when their turn is over. Returns the counts.
+    pub(crate) fn fclaude_changed(&mut self, cx: &mut Context<Self>) -> (usize, usize) {
+        self.fclaude_engine = crate::fclaude::engine(&crate::sync::Paths::real().app);
+        let counts = self.restart_for_tools(cx);
+        cx.notify();
+        counts
+    }
+
+    /// ⌘K "Turn Fuckmode on/off": the mode of all sessions, as in Settings → Fuck Claude.
+    fn set_fuckmode(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let data = crate::sync::Paths::real().app;
+        let mut settings = crate::fclaude::settings(&data);
+        if !settings.enabled || settings.fuckmode == on {
+            return;
+        }
+        settings.fuckmode = on;
+        if let Err(error) = crate::fclaude::save_settings(&data, &settings) {
+            window.push_notification(Notification::error(error), cx);
+            return;
+        }
+        let (now, later) = self.fclaude_changed(cx);
+        let head = if on { t("fclaude.now_fuckmode") } else { t("fclaude.now_normal") };
+        let tail = match (now, later) {
+            (0, 0) => String::new(),
+            (now, 0) => format!(" {}: {}.", t("fclaude.restart_lead"), tr!("lsp.restart_now", now = now)),
+            (0, later) => format!(" {}: {}.", t("fclaude.restart_lead"), tr!("lsp.restart_later", later = later)),
+            (now, later) => format!(" {}: {}.", t("fclaude.restart_lead"), tr!("lsp.restart_both", now = now, later = later)),
+        };
+        window.push_notification(format!("{head}{tail}"), cx);
+    }
+
+    /// Sessions of Pult's projects that run here, and how many of them already run the way Settings → Fuck Claude
+    /// says (for "Restarting sessions: 2 of 4 · 1 waits for its turn to end").
+    pub(crate) fn fclaude_progress(&self) -> (usize, usize, usize) {
+        let (mut total, mut done, mut waiting) = (0, 0, 0);
+        for project in &self.projects {
+            let Some(agent) = project.session().and_then(|session| self.agent(session)).filter(|agent| self.is_ours(agent)) else {
+                continue;
+            };
+            total += 1;
+            let fuck = agent.engine.as_deref() == Some("fclaude");
+            let fuckmode = fuck && agent.mode.as_deref() == Some("fuckmode");
+            let right = match self.fclaude_engine {
+                crate::fclaude::Engine::Claude => !fuck,
+                crate::fclaude::Engine::Fclaude { fuckmode: want } => fuck && want == fuckmode,
+            };
+            if right {
+                done += 1;
+            } else if self.restart_when_free.contains(project.id()) {
+                waiting += 1;
+            }
+        }
+        (total, done, waiting)
     }
 
     /// A language server was installed or removed (Settings → Languages): the running sessions of Pult's projects
@@ -2657,6 +2758,13 @@ impl Workspace {
                 subproject,
                 clone,
                 provider: self.current().map(|project| self.provider_of(project)).unwrap_or(crate::models::Provider::Claude),
+                fuckmode: {
+                    let data = crate::sync::Paths::real().app;
+                    crate::fclaude::present(&data).then(|| {
+                        let settings = crate::fclaude::settings(&data);
+                        settings.enabled.then_some(settings.fuckmode)
+                    })
+                },
             },
             self.sidebar_open,
             self.info_open,
@@ -2679,6 +2787,8 @@ impl Workspace {
             PaletteAction::Settings => self.open_settings(cx),
             PaletteAction::UseProvider(to) => self.use_provider(to, window, cx),
             PaletteAction::ModelsSettings => self.open_settings_at(Some(crate::settings::MODELS_PAGE), cx),
+            PaletteAction::FclaudeSettings => self.open_settings_at(Some(crate::settings::FCLAUDE_PAGE), cx),
+            PaletteAction::Fuckmode(on) => self.set_fuckmode(on, window, cx),
             PaletteAction::RenameProject => self.rename_project(&RenameProject, window, cx),
             PaletteAction::SplitProject => self.split_current(&SplitProject, window, cx),
             PaletteAction::NewSubproject => self.new_subproject(&NewSubproject, window, cx),
@@ -4327,9 +4437,24 @@ impl Workspace {
         let process: String = match agent.filter(|agent| agent.is_running()) {
             Some(agent) => {
                 let place = if self.is_ours(agent) { t("workspace.process_in_pult") } else { t("workspace.process_elsewhere") };
+                // Through which program: said only while Fuck Claude is on or the session still runs through it.
+                let fuck = agent.engine.as_deref() == Some("fclaude");
+                let fuckmode = fuck && agent.mode.as_deref() == Some("fuckmode");
+                let wanted = self.fclaude_engine;
+                let place = match (fuck, wanted) {
+                    (true, crate::fclaude::Engine::Fclaude { fuckmode: want }) if want == fuckmode => {
+                        if fuckmode { t("fclaude.process_fuckmode").to_string() } else { format!("{} · {place}", t("fclaude.name")) }
+                    }
+                    (false, crate::fclaude::Engine::Claude) => place.to_string(),
+                    // Started before the switch: restarts as soon as its turn is over.
+                    _ => {
+                        let now = if fuck { t("fclaude.name") } else { t("fclaude.claude_code") };
+                        format!("{now} · {}", t("fclaude.after_turn"))
+                    }
+                };
                 match agent.pid.and_then(|pid| self.memory.get(&pid)) {
                     Some(mb) => format!("{place} · {}", tr!("workspace.mb_mb", mb = mb)),
-                    None => place.to_string(),
+                    None => place,
                 }
             }
             None if self.runs_here(&id) => t("workspace.process_in_pult").to_string(),
