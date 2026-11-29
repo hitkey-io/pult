@@ -1103,6 +1103,9 @@ fn key_bytes(event: &KeyDownEvent, mode: TermMode) -> Option<Vec<u8>> {
         // protocol — CSI 13;<mod>u, otherwise ESC CR (Option+Enter sends that too; Claude Code reads it as a
         // line break). Plain Enter is CR.
         "enter" if code > 1 && mode.contains(TermMode::DISAMBIGUATE_ESC_CODES) => format!("\x1b[13;{code}u").into_bytes(),
+        // Ctrl+Enter has no legacy form of its own (it would be a plain CR, a second Enter). Claude Code reads
+        // CSI 13;5u as "send the queued message now" whether or not the terminal took its keyboard mode.
+        "enter" if modifiers.control => format!("\x1b[13;{code}u").into_bytes(),
         "enter" if modifiers.shift || modifiers.alt => b"\x1b\r".to_vec(),
         "enter" => b"\r".to_vec(),
         "backspace" if modifiers.alt => b"\x1b\x7f".to_vec(),
@@ -1701,6 +1704,15 @@ mod tests {
         // Option with punctuation still types the character (an en dash here), plain letters are untouched.
         assert_eq!(key_bytes(&key("alt--", "–"), TermMode::empty()), Some("–".as_bytes().to_vec()));
         assert_eq!(key_bytes(&key("p", "p"), TermMode::empty()), Some(b"p".to_vec()));
+    }
+
+    #[test]
+    fn ctrl_enter_sends_the_queued_message_now() {
+        // Plain Enter stays CR, Shift+Enter a line break; Ctrl+Enter must differ from Enter even without the
+        // kitty keyboard mode, or Claude Code's "ctrl+enter to send now" does nothing.
+        assert_eq!(key_bytes(&key("enter", ""), TermMode::empty()), Some(b"\r".to_vec()));
+        assert_eq!(key_bytes(&key("shift-enter", ""), TermMode::empty()), Some(b"\x1b\r".to_vec()));
+        assert_eq!(key_bytes(&key("ctrl-enter", ""), TermMode::empty()), Some(b"\x1b[13;5u".to_vec()));
     }
 
     #[test]

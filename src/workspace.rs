@@ -2179,11 +2179,38 @@ impl Workspace {
 
     /// Settings → Fuck Claude changed how sessions start (on, off, the mode, a new build): the running sessions
     /// restart through the new program — idle ones now, the others when their turn is over. Returns the counts.
+    /// Settings → Fuck Claude changed: every running session of Pult's projects restarts now, also one in the middle
+    /// of a turn (the owner's rule: switching the engine must not wait). A cut-off turn is continued once the session
+    /// is back, as after Pult's own restart. Returns how many restart; the second number is always 0.
     pub(crate) fn fclaude_changed(&mut self, cx: &mut Context<Self>) -> (usize, usize) {
         self.fclaude_engine = crate::fclaude::engine(&crate::sync::Paths::real().app);
-        let counts = self.restart_for_tools(cx);
+        let ids: Vec<(String, bool)> = self
+            .projects
+            .iter()
+            .filter(|project| self.can_restart(project))
+            .map(|project| (project.id().to_string(), self.activity(project) == Some(Activity::Working)))
+            .collect();
+        for (id, _) in &ids {
+            self.restart_when_free.remove(id);
+        }
+        for (id, working) in &ids {
+            let restart = self.relaunch(id, cx);
+            if !working {
+                restart.detach();
+                continue;
+            }
+            let id = id.clone();
+            cx.spawn(async move |this, cx| {
+                if restart.await {
+                    let _ = this.update(cx, |this, _| {
+                        this.continue_turn.insert(id, std::time::Instant::now());
+                    });
+                }
+            })
+            .detach();
+        }
         cx.notify();
-        counts
+        (ids.len(), 0)
     }
 
     /// ⌘K "Turn Fuckmode on/off": the mode of all sessions, as in Settings → Fuck Claude.
