@@ -16,6 +16,8 @@ fn init(repo: &Path) {
     sh(repo, &["config", "user.name", "T"]);
     fs::write(repo.join("src/a.rs"), "a\n").unwrap();
     fs::write(repo.join("src/b.rs"), "b\n").unwrap();
+    // Each repository its own first commit: two made in the same second with the same files would be one to git.
+    fs::write(repo.join("NAME"), repo.display().to_string()).unwrap();
     sh(repo, &["add", "-A"]);
     sh(repo, &["commit", "-qm", "one"]);
 }
