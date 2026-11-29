@@ -1,0 +1,4 @@
+Settings → Fuck Claude: install an experimental build of Claude Code and run every session through it, in the normal mode or in Fuckmode
+Turning it on or off, switching the mode and installing a new build restart the running sessions; a session in the middle of a turn restarts after its reply
+The command palette turns Fuckmode on and off and opens the Fuck Claude settings
+Pult tells you when a new Fuck Claude build is available
