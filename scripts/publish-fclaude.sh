@@ -15,8 +15,18 @@ trap 'rm -rf "$WORK"' EXIT
 COMMIT=$(git -C "$SRC" rev-parse HEAD)
 BUILD=$(git -C "$SRC" rev-list --count HEAD)
 git -C "$SRC" archive "$COMMIT" | tar -x -C "$WORK"
-(cd "$WORK" && CARGO_TARGET_DIR="$WORK/target" cargo build --release --quiet)
+# Build paths must not carry the builder's home folder into a public binary.
+REMAP="--remap-path-prefix=$WORK=/fclaude --remap-path-prefix=$HOME=/home"
+(cd "$WORK" && RUSTFLAGS="${RUSTFLAGS:-} $REMAP" CARGO_TARGET_DIR="$WORK/target" cargo build --release --quiet)
 BIN="$WORK/target/release/fclaude"
+# Refuse to publish a binary that still names the builder (user name, home folder, git author).
+printf '%s\n' "$HOME" "$(id -un)" "$(id -F 2>/dev/null)" "$(git config user.name)" | grep -v '^$' > "$WORK/private"
+LEAKS=$(strings -n 6 "$BIN" | grep -i -F -f "$WORK/private" | sort -u || true)
+if [ -n "$LEAKS" ]; then
+    echo "refusing to publish: the binary contains private strings:" >&2
+    echo "$LEAKS" | cut -c1-160 >&2
+    exit 1
+fi
 codesign --force -s - "$BIN" 2>/dev/null || true
 BASE=$("$BIN" --version | awk '{print $1}')
 VERSION="$BASE-$BUILD"
