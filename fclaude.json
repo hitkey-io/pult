@@ -1,8 +1,12 @@
 {
-  "version": "2.1.332-117",
-  "sha256": "800965344f0456eeef33571a198b1843290c73e6993e478419e2b4808d58f211",
-  "size": 4200831,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-117/fclaude-macos.zip",
+  "version": "2.1.332-118",
+  "sha256": "036c4e001fae67d78828157719186f1156102a0faa74e9f33b63ada0a85836a9",
+  "size": 4204148,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-118/fclaude-macos.zip",
   "arch": "arm64",
-  "notes": []
+  "notes": [
+    "The cursor stays in the input line on narrow terminals.",
+    "The status line gives way instead of wrapping when the terminal is narrow.",
+    "Tool calls stay on screen after a redraw."
+  ]
 }
