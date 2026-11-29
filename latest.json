@@ -1,12 +1,12 @@
 {
-  "version": "0.4.0",
-  "sha256": "48d469f3a0736bb66b78f571aa7ffc3ac279009bfd20c8ce18111e2189a0694c",
-  "size": 16256022,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.4.0/Pult-0.4.0.dmg",
+  "version": "0.4.1",
+  "sha256": "32ac9cd879ab70e8a5e9b880e2e772c603c5755f1d860268b8b73a3b6eba8315",
+  "size": 16358632,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.4.1/Pult-0.4.1.dmg",
   "notes": [
-    "Documentation mode: turn it on for a project and its repositories, and changes of the code have to reach docs/ or get a written reason; what slips through is shown as debt",
-    "Optional check before a commit, for changes made outside Pult",
-    "One documentation standard: how-to, reference, explanation and tutorials, a short README, pages tied to the code they describe",
-    "Sessions no longer stop to offer plugins: languages are switched on in Settings → Languages"
+    "Documentation mode belongs to a repository now: turn it on once and every Pult session that changes that repository keeps its docs/ up to date, on every computer",
+    "The Documentation card lists the repositories the session changed; the check before a commit and turning the mode off are in the \"…\" menu of a row",
+    "Documentation debt moves to another computer together with the session's code",
+    "Settings → Models no longer has a submenu in the sidebar"
   ]
 }
