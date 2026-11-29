@@ -33,7 +33,7 @@ use gpui_kit::{
 };
 
 use crate::actions::{
-    AddFolders, ClearTerminal, CloneSubproject, CopyPath, DocumentationMode, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
+    AddFolders, ClearTerminal, CloneSubproject, CopyPath, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
     RemoveProject, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseGlm, ZoomIn,
     ZoomOut, ZoomReset,
 };
@@ -1092,12 +1092,10 @@ impl Workspace {
     fn models_flag(&self, project: &Project) -> Result<String, String> {
         let paths = crate::sync::Paths::real();
         let flag = crate::models::session_flag(&paths, self.provider_of(project)).map_err(|_| t("models.need_key").to_string())?;
-        if !crate::docmode::config(project.path()).enabled {
-            return Ok(flag);
-        }
-        // Documentation mode: the same settings with the hooks that check the documentation.
+        // Every session has the hooks of documentation mode: they check the repositories under it that it changes.
         let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
-        crate::docmode::session_settings(&paths.app, &flag, &exe)
+        let pin = crate::docmode::needs_pin(&paths.app, project.path());
+        crate::docmode::session_settings(&paths.app, &flag, &exe, pin)
     }
 
     fn use_claude(&mut self, _: &UseClaude, window: &mut Window, cx: &mut Context<Self>) {
@@ -1219,12 +1217,6 @@ impl Workspace {
             .filter(|project| self.provider_of(project) == crate::models::Provider::Glm)
             .map(Project::title)
             .collect()
-    }
-
-    fn documentation_mode(&mut self, _: &DocumentationMode, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.selected.clone() {
-            self.open_docs_setup(&id, window, cx);
-        }
     }
 
     fn rename_project(&mut self, _: &RenameProject, window: &mut Window, cx: &mut Context<Self>) {
@@ -1355,7 +1347,6 @@ impl Workspace {
         self.start_queued(cx);
         self.continue_turns(cx);
         self.restart_freed(cx);
-        self.settle_docs();
         self.refresh_docs(cx);
         self.record_runs();
     }
@@ -2665,7 +2656,6 @@ impl Workspace {
                 rename,
                 subproject,
                 clone,
-                docs: self.current().filter(|project| project.exists()).map(|project| tr!("docs.command", name = project.folder())),
                 provider: self.current().map(|project| self.provider_of(project)).unwrap_or(crate::models::Provider::Claude),
             },
             self.sidebar_open,
@@ -2689,7 +2679,6 @@ impl Workspace {
             PaletteAction::Settings => self.open_settings(cx),
             PaletteAction::UseProvider(to) => self.use_provider(to, window, cx),
             PaletteAction::ModelsSettings => self.open_settings_at(Some(crate::settings::MODELS_PAGE), cx),
-            PaletteAction::DocumentationMode => self.documentation_mode(&DocumentationMode, window, cx),
             PaletteAction::RenameProject => self.rename_project(&RenameProject, window, cx),
             PaletteAction::SplitProject => self.split_current(&SplitProject, window, cx),
             PaletteAction::NewSubproject => self.new_subproject(&NewSubproject, window, cx),
@@ -3052,7 +3041,7 @@ impl Workspace {
                 }
                 ["info"] => self.info_open = true,
                 ["ideas", id] => self.open_ideas(id, window, cx),
-                [command @ ("docs-setup" | "docs-create" | "docs-skips"), id] => self.docs_script(command, id, window, cx),
+                ["docs-enable", ..] | ["docs-add", ..] => self.docs_script(&parts, window, cx),
                 ["resume", id] => {
                     if let Some(project) = self.project(id).cloned() {
                         self.resume(&project, cx);
@@ -3285,7 +3274,6 @@ impl Workspace {
                                     .menu_with_disabled(t("common.restart_session"), Box::new(RestartSession), !can_restart)
                                     .menu_with_disabled(switch_label, Box::new(SwitchSession), !can_switch)
                                     .menu(t("common.clear_terminal_screen"), Box::new(ClearTerminal))
-                                    .menu(t("docs.menu"), Box::new(DocumentationMode))
                                     .menu_with_disabled(t("common.rename_project"), Box::new(RenameProject), !can_switch)
                                     .separator()
                                     .when(can_split, |menu| {
@@ -5103,7 +5091,6 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::open_palette))
             .on_action(cx.listener(Self::remove_project))
             .on_action(cx.listener(Self::rename_project))
-            .on_action(cx.listener(Self::documentation_mode))
             .on_action(cx.listener(Self::split_current))
             .on_action(cx.listener(Self::new_subproject))
             .on_action(cx.listener(Self::clone_current))

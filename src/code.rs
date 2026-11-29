@@ -86,6 +86,9 @@ pub struct Manifest {
     /// Size of a bundle too large to send.
     #[serde(default)]
     pub size: u64,
+    /// Documentation mode: the working copy's documented state and debt (`docmode::carried`).
+    #[serde(default)]
+    pub docs: Option<crate::docmode::Carried>,
 }
 
 impl Manifest {
@@ -432,13 +435,24 @@ fn describe_code(
     // The bundle: the tip (snapshot or head) with every commit the remotes don't have.
     let tip = if manifest.snapshot.is_empty() { manifest.head.clone() } else { manifest.snapshot.clone() };
     let reference = format!("refs/pult/snapshot/{session}");
+    // Documentation mode: the documented state goes along, so the debt stays debt on the other computer.
+    manifest.docs = crate::docmode::carried(&paths.app, &top);
+    let docs_reference = format!("refs/pult/snapshot/{session}-docs");
     let bundle = bundle_path(paths, session);
     let part = dir(paths).join(format!("{session}.bundle.tmp"));
     let _ = fs::remove_file(&part);
     let made = git(&top, &["update-ref", &reference, &tip]).and_then(|_| {
-        git(&top, &["bundle", "create", &part.to_string_lossy(), &reference, "--not", "--remotes"])
+        let mut args = vec!["bundle".to_string(), "create".into(), part.to_string_lossy().into_owned(), reference.clone()];
+        if let Some(docs) = &manifest.docs
+            && git(&top, &["update-ref", &docs_reference, &docs.base]).is_ok()
+        {
+            args.push(docs_reference.clone());
+        }
+        args.extend(["--not".to_string(), "--remotes".into()]);
+        git(&top, &args.iter().map(String::as_str).collect::<Vec<_>>())
     });
     let _ = git(&top, &["update-ref", "-d", &reference]);
+    let _ = git(&top, &["update-ref", "-d", &docs_reference]);
     match made {
         Ok(_) => {
             let size = fs::metadata(&part).map(|meta| meta.len()).unwrap_or_default();
@@ -748,6 +762,14 @@ fn finish(paths: &Paths, repo: &Path, target: &Path, manifest: &Manifest, tip: &
         git(target, &["reset", "-q", &manifest.head]).map_err(Stuck::Failed)?;
     }
     let _ = git(repo, &["update-ref", "-d", &format!("refs/pult/incoming/{}", manifest.session)]);
+    if let Some(docs) = &manifest.docs {
+        // The documented state came in the bundle (or is known already): the debt goes on here.
+        let bundle = bundle_path(paths, &manifest.session);
+        let refspec = format!("+refs/pult/snapshot/{0}-docs:refs/pult/incoming/{0}-docs", manifest.session);
+        let _ = git(repo, &["fetch", "-q", "--no-write-fetch-head", &bundle.to_string_lossy(), &refspec]);
+        let _ = crate::docmode::adopt(&paths.app, target, docs);
+        let _ = git(repo, &["update-ref", "-d", &format!("refs/pult/incoming/{}-docs", manifest.session)]);
+    }
     let scratch = dir(paths).join(format!("{}.index", manifest.session));
     let tree = working_tree(target, &scratch).unwrap_or_else(|_| manifest.tree.clone());
     let head = git(target, &["rev-parse", "HEAD"]).unwrap_or_else(|_| manifest.head.clone());

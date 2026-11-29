@@ -1,77 +1,62 @@
-//! Documentation mode in the window: the "Documentation" card of the right panel, the setup window, "Create
-//! documentation" and the list of reasons given instead of documentation. The work itself is in `docmode.rs`.
+//! Documentation mode in the window: the "Documentation" card of the open session, the window that switches the mode
+//! on for one repository, the list of reasons given instead of documentation, and what Settings → Documentation
+//! reads. The work itself is in `docmode.rs`.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     dialog::DialogClose,
     h_flex,
-    input::{Escape as InputEscape, Input, InputState},
-    menu::{ContextMenuExt as _, PopupMenuItem},
-    scroll::ScrollableElement as _,
+    input::Escape as InputEscape,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    notification::Notification,
     spinner::Spinner,
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px, rems,
+    AnyElement, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_kit::assets::IconName as AssetIcon;
 
 use super::{Activity, Workspace};
-use crate::docmode::{self, Broken, Config, HookTaken, RepoStatus, Skip};
+use crate::docmode::{self, Broken, HookTaken, RepoStatus, Scan};
 use crate::docs_standard::{self as standard, Fault, SettingsError};
 use crate::i18n::{count, t};
 use crate::projects::Project;
 
-/// How often the card of the project on screen is looked at again (it runs git).
+/// How often the card of the session on screen is looked at again (it runs git).
 const REFRESH: Duration = Duration::from_secs(4);
-/// How long the list of a folder's repositories is trusted: finding them walks the folder.
-const REPOS_FOR: Duration = Duration::from_secs(120);
-const ROWS_SHOWN: usize = 4;
+const ROWS_SHOWN: usize = 5;
 const FILES_SHOWN: usize = 3;
 
-/// What the card of one project folder shows.
+/// What the card of one session shows.
 #[derive(Clone, Default)]
-pub(crate) struct DocsView {
-    config: Config,
-    /// Every git repository of the folder, and when they were looked for.
-    repos: Vec<String>,
-    repos_at: Option<Instant>,
-    statuses: Vec<RepoStatus>,
-    skips: Vec<Skip>,
+struct SessionDocs {
+    /// The working copy the session's folder is in.
+    own: Option<RepoStatus>,
+    /// The working copies it changed, most changed first (its own one not repeated).
+    changed: Vec<RepoStatus>,
+    /// The transcript read so far.
+    scan: Scan,
 }
 
 #[derive(Default)]
 pub(crate) struct DocsState {
-    views: std::collections::HashMap<PathBuf, DocsView>,
+    sessions: HashMap<String, SessionDocs>,
     loading: bool,
-    loaded: Option<(PathBuf, Instant)>,
-    /// All repositories of the card are listed, not only the first ones.
-    expanded: bool,
-    /// Folders whose sessions are being restarted to take the new setting.
-    applying: BTreeSet<PathBuf>,
-    /// Projects that were paused when the setting changed: their sessions take it when continued.
-    later: BTreeSet<String>,
-}
-
-fn load(data: &Path, folder: &Path, known: Option<(Vec<String>, Instant)>) -> DocsView {
-    let config = docmode::config(folder);
-    // The folder isn't walked every few seconds. With the mode on its repositories are already chosen.
-    let (repos, repos_at) = match known {
-        Some((repos, at)) if config.enabled || at.elapsed() < REPOS_FOR => (repos, at),
-        _ => (docmode::repositories(folder), Instant::now()),
-    };
-    let statuses = if config.enabled { docmode::status(data, folder) } else { Vec::new() };
-    let skips = if config.enabled { docmode::skips(folder) } else { Vec::new() };
-    DocsView { config, repos, repos_at: Some(repos_at), statuses, skips }
+    loaded: Option<(String, Instant)>,
+    /// Sessions whose list is shown whole, not only the first rows.
+    expanded: BTreeSet<String>,
+    /// Working copies added to a session's card by hand ("Add repository…").
+    added: HashMap<String, Vec<PathBuf>>,
 }
 
 /// A long path keeps its first folder and its file name: those tell files apart.
@@ -83,6 +68,14 @@ fn short_path(path: &str) -> String {
     match (path.split_once('/'), path.rsplit_once('/')) {
         (Some((first, _)), Some((_, last))) if first.len() + last.len() + 3 < path.len() => format!("{first}/…/{last}"),
         _ => path.to_string(),
+    }
+}
+
+/// Where a working copy lies, for people: from the main folder when it is inside it, else from the home folder.
+pub(crate) fn place(root: &Path, top: &Path) -> String {
+    match top.strip_prefix(root) {
+        Ok(rest) if !rest.as_os_str().is_empty() => rest.display().to_string(),
+        _ => crate::projects::display_path(top),
     }
 }
 
@@ -110,55 +103,64 @@ fn when(at: u64) -> String {
     }
 }
 
+/// The working copy a session's folder is in, and where its transcript is (both off the window's thread).
+fn session_place(folder: &Path, session: &str) -> (Option<PathBuf>, Option<PathBuf>) {
+    let transcript = crate::sessions::transcript_path(folder, session);
+    let cwd = transcript.as_deref().and_then(crate::code::last_cwd).filter(|cwd| cwd.is_dir()).unwrap_or_else(|| folder.to_path_buf());
+    (docmode::top_of(&cwd), transcript)
+}
+
 impl Workspace {
-    /// Look at the project on screen again, off the window's thread, if its card is visible and it is time.
+    /// Look at the open session's card again, off the window's thread, if the card is visible and it is time.
     pub(crate) fn refresh_docs(&mut self, cx: &mut Context<Self>) {
         if !self.info_open || self.docs.loading {
             return;
         }
-        let Some(folder) = self.current().filter(|project| project.exists()).map(|project| project.path().to_path_buf()) else {
+        let Some(project) = self.current().filter(|project| project.exists()).cloned() else {
             return;
         };
-        if self.docs.loaded.as_ref().is_some_and(|(seen, at)| *seen == folder && at.elapsed() < REFRESH) {
+        let Some(session) = project.session().map(str::to_string) else {
+            return;
+        };
+        if self.docs.loaded.as_ref().is_some_and(|(seen, at)| *seen == session && at.elapsed() < REFRESH) {
             return;
         }
         self.docs.loading = true;
-        let known = self.docs.views.get(&folder).and_then(|view| Some((view.repos.clone(), view.repos_at?)));
+        let mut scan = self.docs.sessions.get(&session).map(|docs| docs.scan.clone()).unwrap_or_default();
+        let added = self.docs.added.get(&session).cloned().unwrap_or_default();
         let data = crate::sync::Paths::real().app;
+        let folder = project.path().to_path_buf();
         cx.spawn(async move |this, cx| {
-            let view = {
-                let folder = folder.clone();
-                cx.background_spawn(async move { load(&data, &folder, known) }).await
-            };
+            let (docs, session) = cx
+                .background_spawn(async move {
+                    let (own_top, transcript) = session_place(&folder, &session);
+                    if let Some(transcript) = &transcript {
+                        scan.update(transcript);
+                    }
+                    let registry = docmode::registry(&data);
+                    let own = own_top.as_deref().map(|top| docmode::repo_status(&data, &registry, top));
+                    let mut tops: Vec<PathBuf> = scan.tops();
+                    for top in added {
+                        if !tops.contains(&top) {
+                            tops.push(top);
+                        }
+                    }
+                    let changed = tops
+                        .into_iter()
+                        .filter(|top| Some(top) != own_top.as_ref())
+                        .map(|top| docmode::repo_status(&data, &registry, &top))
+                        .collect();
+                    (SessionDocs { own, changed, scan }, session)
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.docs.loading = false;
-                this.docs.loaded = Some((folder.clone(), Instant::now()));
-                this.docs.views.insert(folder, view);
+                this.docs.loaded = Some((session.clone(), Instant::now()));
+                this.docs.sessions.insert(session, docs);
                 cx.notify();
             });
         })
         .detach();
-    }
-
-    /// Commit checks of documentation mode switched on elsewhere arrive with the projects' `.pult`: put the hooks in.
-    pub(crate) fn ensure_docs_hooks(&self, cx: &mut Context<Self>) {
-        let folders: BTreeSet<PathBuf> = self.projects.iter().map(|project| project.path().to_path_buf()).collect();
-        let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
-        cx.background_spawn(async move {
-            for folder in folders {
-                docmode::ensure_precommit(&folder, &exe);
-            }
-        })
-        .detach();
-    }
-
-    /// Forget "restarting" once no session of the folder restarts or waits to.
-    pub(crate) fn settle_docs(&mut self) {
-        let projects = &self.projects;
-        let busy = |id: &str| self.starting.contains(id) || self.restart_when_free.contains(id);
-        // Continued: its session started with the new setting.
-        self.docs.later.retain(|id| !self.starting.contains(id) && !self.procs.contains_key(id));
-        self.docs.applying.retain(|folder| projects.iter().any(|project| project.path() == folder && busy(project.id())));
     }
 
     fn forget_docs(&mut self, cx: &mut Context<Self>) {
@@ -166,33 +168,22 @@ impl Workspace {
         self.refresh_docs(cx);
     }
 
-    /// The projects (subprojects too) that live in a folder.
-    fn projects_in(&self, folder: &Path) -> Vec<Project> {
-        self.projects.iter().filter(|project| project.path() == folder).cloned().collect()
+    /// Once at launch, off the window's thread: 0.4.0's per-project settings go into the list, repositories in the
+    /// projects get known (an entry from another computer finds its copy here), commit hooks of repositories switched
+    /// off elsewhere go.
+    pub(crate) fn ensure_docs_hooks(&self, cx: &mut Context<Self>) {
+        let folders: Vec<PathBuf> = self.projects.iter().map(|project| project.path().to_path_buf()).collect::<BTreeSet<_>>().into_iter().collect();
+        let data = crate::sync::Paths::real().app;
+        let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
+        cx.background_spawn(async move {
+            docmode::migrate(&data, &folders);
+            docmode::discover(&data, &folders);
+            docmode::ensure_precommit(&data, &exe);
+        })
+        .detach();
     }
 
-    /// The setting changed: the folder's sessions take it when they start, so running ones restart — at once when
-    /// they are free, otherwise after their answer.
-    fn restart_for_docs(&mut self, folder: &Path, cx: &mut Context<Self>) {
-        let paused: Vec<String> = self
-            .projects_in(folder)
-            .iter()
-            .filter(|project| project.session().is_some() && self.is_paused(project))
-            .map(|project| project.id().to_string())
-            .collect();
-        self.docs.later.extend(paused);
-        let projects: Vec<Project> = self.projects_in(folder).into_iter().filter(|project| self.can_restart(project)).collect();
-        for project in projects {
-            self.docs.applying.insert(folder.to_path_buf());
-            if self.activity(&project) == Some(Activity::Ready) {
-                self.restart_quietly(project.id(), cx);
-            } else {
-                self.restart_when_free.insert(project.id().to_string());
-            }
-        }
-    }
-
-    /// Why "Document" can't be pressed for this project now.
+    /// Why a request about the documentation can't be sent into this project's session now.
     fn cannot_ask(&self, project: &Project) -> Option<&'static str> {
         if project.session().is_none() {
             Some(t("docs.ask_no_session"))
@@ -220,29 +211,18 @@ impl Workspace {
 
     pub(crate) fn render_docs(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, border, mono) = (theme.muted_foreground, theme.border, theme.mono_font_family.clone());
-        let (success, info, danger) = (theme.success, theme.info, theme.danger);
-        let workspace = cx.entity().downgrade();
-        let id = project.id().to_string();
-        let view = self.docs.views.get(project.path()).filter(|_| project.exists());
-
-        // The state in the header.
-        let state = view.filter(|view| view.config.enabled).map(|view| {
-            let any = |test: fn(&RepoStatus) -> bool| view.statuses.iter().any(test);
-            if any(|status| status.broken.is_some()) {
-                (t("docs.state_broken"), danger)
-            } else if any(|status| status.writing.is_some()) {
-                (t("docs.state_writing"), info)
-            } else if any(|status| !status.debt.is_empty() || !status.faults.is_empty()) {
-                (t("docs.state_owed"), info)
-            } else if any(|status| status.busy) {
-                (t("docs.state_waiting"), muted)
-            } else if !any(|status| status.has_pages) {
-                (t("docs.state_on"), success)
-            } else {
-                (t("docs.state_done"), success)
-            }
-        });
+        let (muted, border, info, success) = (theme.muted_foreground, theme.border, theme.info, theme.success);
+        let docs = project.session().and_then(|session| self.docs.sessions.get(session)).filter(|_| project.exists());
+        let rows: Vec<&RepoStatus> = docs.map(|docs| docs.own.iter().chain(docs.changed.iter()).collect()).unwrap_or_default();
+        let state = if rows.iter().any(|row| row.writing) {
+            Some((t("docs.state_writing"), info))
+        } else if rows.iter().any(|row| row.on && (!row.debt.is_empty() || !row.faults.is_empty())) {
+            Some((t("docs.state_owed"), info))
+        } else if rows.iter().any(|row| row.on && !row.waiting_pull && row.broken.is_none()) {
+            Some((t("docs.state_done"), success))
+        } else {
+            None
+        };
         let header = h_flex()
             .py_1p5()
             .px_2()
@@ -257,219 +237,53 @@ impl Workspace {
                     h_flex().gap_1p5().text_xs().font_normal().text_color(muted).child(div().size_2().rounded_full().bg(color)).child(label),
                 )
             });
+        let label = |text: &'static str| div().text_xs().text_color(muted).child(text);
 
-        let setup = |label: &'static str, ghost: bool, off: bool| {
-            let (workspace, id) = (workspace.clone(), id.clone());
-            let button = Button::new("docs-setup").small().label(label).disabled(off).on_click(move |_, window, cx| {
-                let _ = workspace.update(cx, |this, cx| this.open_docs_setup(&id, window, cx));
-            });
-            if ghost { button.ghost() } else { button.outline() }
-        };
-        let spinner = |text: &'static str| h_flex().gap_2().child(Spinner::new().xsmall().color(muted)).child(div().text_color(muted).child(text));
-        let note = |text: String| div().text_xs().text_color(muted).child(SharedString::from(text));
-
-        let mut body = v_flex().p_2().gap_2().items_start();
-        match view {
-            _ if !project.exists() => {
-                body = body.child(div().text_color(muted).child(t("docs.no_folder"))).child(setup(t("docs.enable"), false, true));
+        let mut body = v_flex().p_2().gap_1().items_start();
+        match docs {
+            None if project.session().is_none() => body = body.child(div().text_color(muted).child(t("docs.ask_no_session"))),
+            None => {
+                body = body.child(h_flex().gap_2().child(Spinner::new().xsmall().color(muted)).child(div().text_color(muted).child(t("docs.looking"))))
             }
-            None => body = body.child(spinner(t("docs.looking"))).child(setup(t("docs.enable"), false, true)),
-            Some(view) if !view.config.enabled => {
-                let none = view.repos.is_empty();
-                body = body
-                    .child(div().text_color(muted).child(if none { t("docs.need_git") } else { t("docs.off_hint") }))
-                    .child(setup(t("docs.enable"), false, none));
-            }
-            Some(view) => {
-                let folder = project.path().to_path_buf();
-                let broken: Vec<&RepoStatus> = view.statuses.iter().filter(|status| status.broken.is_some()).collect();
-                let debt: Vec<String> = view
-                    .statuses
-                    .iter()
-                    .flat_map(|status| {
-                        status.debt.iter().map(|file| if view.statuses.len() > 1 { format!("{}/{file}", status.name) } else { file.clone() })
-                    })
-                    .collect();
-                let faults: Vec<(String, String)> = view
-                    .statuses
-                    .iter()
-                    .flat_map(|status| {
-                        status.faults.iter().map(|(file, fault)| {
-                            let file = if view.statuses.len() > 1 { format!("{}/{file}", status.name) } else { file.clone() };
-                            (file, fault_text(fault))
-                        })
-                    })
-                    .collect();
-                let writing = view.statuses.iter().find_map(|status| status.writing.clone());
-                let busy = view.statuses.iter().any(|status| status.busy);
-                let has_pages = view.statuses.iter().any(|status| status.has_pages);
-
-                if self.docs.applying.contains(&folder) {
-                    let restarting = self.projects_in(&folder).iter().any(|other| self.starting.contains(other.id()));
-                    let waiting = self.projects_in(&folder).iter().any(|other| self.restart_when_free.contains(other.id()));
-                    if restarting {
-                        body = body.child(spinner(t("docs.restarting")));
-                    } else if waiting {
-                        body = body.child(div().text_color(muted).child(t("docs.after_answer")));
-                    }
-                } else if self.docs.later.contains(&id) && self.is_paused(project) {
-                    body = body.child(div().text_color(muted).child(t("docs.on_continue")));
+            Some(docs) => {
+                if let Some(own) = &docs.own {
+                    body = body.child(label(t("docs.own_repository"))).child(self.render_repo_row(project, own, 0, cx));
                 }
-
-                if view.statuses.len() > 1 {
-                    let all = self.docs.expanded;
-                    let shown = if all { view.statuses.len() } else { view.statuses.len().min(ROWS_SHOWN) };
-                    let rows = view.statuses.iter().take(shown).enumerate().map(|(index, status)| {
-                        let (text, color) = if status.broken.is_some() {
-                            (t("docs.state_broken").to_string(), danger)
-                        } else if !status.debt.is_empty() {
-                            (tr!("docs.row_owed", count = status.debt.len()), info)
-                        } else if !status.faults.is_empty() {
-                            (tr!("docs.row_faults", count = status.faults.len()), info)
-                        } else if !status.has_pages {
-                            (t("docs.row_empty").to_string(), muted)
-                        } else {
-                            (t("docs.state_done").to_string(), muted)
-                        };
-                        let docs = status.path.join("docs");
-                        h_flex()
-                            .id(("docs-repo", index))
-                            .w_full()
-                            .justify_between()
-                            .gap_2()
-                            .child(div().min_w_0().truncate().child(SharedString::from(status.name.clone())))
-                            .child(div().flex_none().text_xs().text_color(color).child(SharedString::from(text)))
-                            .context_menu(move |menu, _, _| {
-                                let docs = docs.clone();
-                                menu.item(PopupMenuItem::new(t("docs.open_docs")).on_click(move |_, _, cx| cx.open_with_system(&docs)))
-                            })
-                    });
-                    body = body.child(v_flex().w_full().gap_1().children(rows));
-                    if view.statuses.len() > ROWS_SHOWN {
-                        let label = if all { t("docs.fewer").to_string() } else { tr!("docs.more_rows", count = view.statuses.len() - ROWS_SHOWN) };
-                        let workspace = workspace.clone();
-                        body = body.child(Button::new("docs-rows").ghost().xsmall().label(SharedString::from(label)).on_click(move |_, _, cx| {
+                if !docs.changed.is_empty() {
+                    let session = project.session().unwrap_or_default().to_string();
+                    let all = self.docs.expanded.contains(&session);
+                    let shown = if all { docs.changed.len() } else { docs.changed.len().min(ROWS_SHOWN) };
+                    body = body.child(div().pt_1().child(label(t("docs.changed_repositories"))));
+                    for (index, row) in docs.changed.iter().take(shown).enumerate() {
+                        body = body.child(self.render_repo_row(project, row, index + 1, cx));
+                    }
+                    if docs.changed.len() > ROWS_SHOWN {
+                        let text = if all { t("docs.fewer").to_string() } else { tr!("docs.more_rows", count = docs.changed.len() - ROWS_SHOWN) };
+                        let workspace = cx.entity().downgrade();
+                        body = body.child(Button::new("docs-rows").ghost().xsmall().label(SharedString::from(text)).on_click(move |_, _, cx| {
                             let _ = workspace.update(cx, |this, cx| {
-                                this.docs.expanded = !this.docs.expanded;
+                                if !this.docs.expanded.remove(&session) {
+                                    this.docs.expanded.insert(session.clone());
+                                }
                                 cx.notify();
                             });
                         }));
                     }
                 }
-
-                for status in &broken {
-                    let text = match status.broken.as_ref() {
-                        Some(Broken::Settings(SettingsError::Syntax(line))) => tr!("docs.broken_settings", repo = status.name, line = line),
-                        Some(Broken::Settings(SettingsError::Newer(version))) => {
-                            tr!("docs.broken_newer", repo = status.name, version = version, ours = standard::VERSION)
-                        }
-                        Some(Broken::Git(error)) => tr!("docs.broken_git", repo = status.name, error = error.lines().next().unwrap_or_default()),
-                        None => continue,
-                    };
-                    body = body.child(div().text_xs().text_color(danger).child(SharedString::from(text)));
+                if docs.own.is_none() && docs.changed.is_empty() {
+                    body = body.child(div().text_color(muted).child(t("docs.nothing_changed")));
                 }
-
-                if let Some(file) = &writing {
-                    body = body.child(spinner(t("docs.writing")));
-                    if !file.is_empty() {
-                        body = body.child(note(tr!("docs.writing_file", file = short_path(file))));
-                    }
-                } else if !debt.is_empty() {
-                    body = body.child(div().child(SharedString::from(count(debt.len() as u64, "docs.owed_files"))));
-                    for file in debt.iter().take(FILES_SHOWN) {
-                        body = body.child(
-                            div().w_full().min_w_0().truncate().font_family(mono.clone()).text_xs().child(SharedString::from(short_path(file))),
-                        );
-                    }
-                    if debt.len() > FILES_SHOWN {
-                        body = body.child(note(tr!("docs.more_files", count = debt.len() - FILES_SHOWN)));
-                    }
-                }
-                if writing.is_none() && !faults.is_empty() {
-                    body = body.child(div().child(SharedString::from(count(faults.len() as u64, "docs.faults"))));
-                    for (file, what) in faults.iter().take(FILES_SHOWN) {
-                        body = body.child(div().text_xs().child(SharedString::from(format!("{} — {what}", short_path(file)))));
-                    }
-                    if faults.len() > FILES_SHOWN {
-                        body = body.child(note(tr!("docs.more_files", count = faults.len() - FILES_SHOWN)));
-                    }
-                }
-                let owed = writing.is_none() && (!debt.is_empty() || !faults.is_empty());
-                if !owed && writing.is_none() && broken.is_empty() {
-                    let text = if busy {
-                        t("docs.after_answer_check").to_string()
-                    } else if !has_pages {
-                        t("docs.no_pages_yet").to_string()
-                    } else {
-                        let mut text = count(view.config.repos.len() as u64, "docs.repositories");
-                        if self.projects_in(&folder).len() > 1 {
-                            text = format!("{text} · {}", tr!("docs.shared_by_subprojects", name = project.folder()));
-                        }
-                        text
-                    };
-                    body = body.child(div().text_color(muted).child(SharedString::from(text)));
-                }
-
-                if !view.skips.is_empty() {
-                    let (workspace, folder, name) = (workspace.clone(), folder.clone(), project.folder().to_string());
-                    let label = tr!("docs.skips", count = view.skips.len());
-                    body = body.child(Button::new("docs-skips").ghost().xsmall().label(SharedString::from(label)).on_click(move |_, window, cx| {
-                        let _ = workspace.update(cx, |this, cx| this.open_docs_skips(&folder, &name, window, cx));
-                    }));
-                }
-
-                let refused = self.cannot_ask(project);
-                if owed && let Some(reason) = refused {
-                    body = body.child(note(reason.to_string()));
-                }
-
-                let mut actions = h_flex().flex_wrap().gap_2();
-                if let Some(status) = broken.first() {
-                    match status.broken.as_ref() {
-                        Some(Broken::Settings(SettingsError::Newer(_))) => {
-                            actions = actions.child(Button::new("docs-update").outline().small().label(t("docs.check_updates")).on_click(
-                                |_, window, cx| window.dispatch_action(Box::new(crate::actions::CheckForUpdates), cx),
-                            ));
-                        }
-                        Some(Broken::Settings(_)) => {
-                            let file = status.path.join(standard::SETTINGS_FILE);
-                            actions = actions.child(
-                                Button::new("docs-open-settings").outline().small().label(t("docs.open_file")).on_click(move |_, _, cx| cx.open_with_system(&file)),
-                            );
-                        }
-                        _ => {
-                            let workspace = workspace.clone();
-                            actions = actions.child(Button::new("docs-retry").outline().small().label(t("docs.retry")).on_click(move |_, _, cx| {
-                                let _ = workspace.update(cx, |this, cx| this.forget_docs(cx));
-                            }));
-                        }
-                    }
-                } else if owed {
-                    let (workspace, id) = (workspace.clone(), id.clone());
-                    actions = actions.child(
-                        Button::new("docs-document").outline().small().label(t("docs.document")).disabled(refused.is_some()).on_click(
-                            move |_, window, cx| {
-                                let _ = workspace.update(cx, |this, cx| this.ask_session(&id, t("docs.prompt_document").to_string(), window, cx));
-                            },
-                        ),
-                    );
-                } else if !has_pages && writing.is_none() && !busy {
-                    let (workspace, id) = (workspace.clone(), id.clone());
-                    actions = actions.child(
-                        Button::new("docs-create").outline().small().label(t("docs.create")).disabled(refused.is_some()).on_click(
-                            move |_, window, cx| {
-                                let _ = workspace.update(cx, |this, cx| this.open_docs_create(&id, window, cx));
-                            },
-                        ),
-                    );
-                } else if view.statuses.len() == 1 {
-                    let docs = view.statuses[0].path.join("docs");
-                    actions = actions
-                        .child(Button::new("docs-open").outline().small().label(t("docs.open_docs")).on_click(move |_, _, cx| cx.open_with_system(&docs)));
-                }
-                body = body.child(actions.child(setup(t("docs.configure"), true, false)));
             }
         }
+        if project.session().is_some() {
+            let (workspace, id) = (cx.entity().downgrade(), project.id().to_string());
+            body = body.child(div().pt_1().child(Button::new("docs-add").ghost().small().label(t("docs.add_repository")).on_click(
+                move |_, window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.add_docs_repository(&id, window, cx));
+                },
+            )));
+        }
+
         v_flex()
             .border_1()
             .border_color(border)
@@ -480,63 +294,317 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The setup window: which repositories the mode applies to and whether commits are checked. What the window
-    /// shows about the repositories is gathered first, off the window's thread.
-    pub(crate) fn open_docs_setup(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project(id).filter(|project| project.exists()).cloned() else {
+    /// One working copy in the card: its name and place, its state, and what can be done.
+    fn render_repo_row(&self, project: &Project, row: &RepoStatus, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let menu = row.id.clone().filter(|_| row.on).map(|repo| self.render_row_menu(row, repo, index, cx));
+        let theme = cx.theme();
+        let (muted, border, mono, danger, info, success) =
+            (theme.muted_foreground, theme.border, theme.mono_font_family.clone(), theme.danger, theme.info, theme.success);
+        let workspace = cx.entity().downgrade();
+        let id = project.id().to_string();
+        let remote = self.elsewhere(project).is_some();
+        let (state, color) = if !row.on {
+            (t("docs.row_off").to_string(), muted)
+        } else if row.waiting_pull {
+            (t("docs.row_waiting_pull").to_string(), muted)
+        } else if row.broken.is_some() {
+            (t("docs.state_broken").to_string(), danger)
+        } else if row.writing {
+            (t("docs.state_writing").to_string(), info)
+        } else if !row.debt.is_empty() {
+            (tr!("docs.row_owed", count = row.debt.len()), info)
+        } else if !row.faults.is_empty() {
+            (count(row.faults.len() as u64, "docs.faults"), info)
+        } else if row.busy {
+            (t("docs.row_after_answer").to_string(), muted)
+        } else {
+            (t("docs.state_done").to_string(), success)
+        };
+        let mut block = v_flex()
+            .w_full()
+            .gap_0p5()
+            .py_1p5()
+            .when(index > 0, |this| this.border_t_1().border_color(border))
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .gap_1()
+                            .child(div().text_xs().text_color(color).child(SharedString::from(state)))
+                            .children(menu),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(mono.clone())
+                    .text_xs()
+                    .text_color(muted)
+                    .child(SharedString::from(place(self.store.root(), &row.path))),
+            );
+        let note = |text: String, color| div().text_xs().text_color(color).child(SharedString::from(text));
+
+        if !row.on {
+            let (workspace, id, top) = (workspace.clone(), id.clone(), row.path.clone());
+            return block
+                .child(div().pt_1().child(Button::new(("docs-on", index)).outline().small().label(t("docs.enable")).disabled(remote).on_click(
+                    move |_, window, cx| {
+                        let _ = workspace.update(cx, |this, cx| this.open_docs_enable(&id, top.clone(), window, cx));
+                    },
+                )))
+                .into_any_element();
+        }
+        if row.waiting_pull {
+            return block.child(note(t("docs.waiting_pull").to_string(), muted)).into_any_element();
+        }
+        if let Some(broken) = &row.broken {
+            let text = match broken {
+                Broken::Settings(SettingsError::Syntax(line)) => tr!("docs.broken_settings", line = line),
+                Broken::Settings(SettingsError::Newer(version)) => tr!("docs.broken_newer", version = version, ours = standard::VERSION),
+                Broken::Git(error) => tr!("docs.broken_git", error = error.lines().next().unwrap_or_default()),
+            };
+            block = block.child(note(text, danger));
+            let action = match broken {
+                Broken::Settings(SettingsError::Newer(_)) => Button::new(("docs-update", index))
+                    .outline()
+                    .small()
+                    .label(t("docs.check_updates"))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::actions::CheckForUpdates), cx)),
+                Broken::Settings(_) => {
+                    let file = row.path.join(standard::SETTINGS_FILE);
+                    Button::new(("docs-open-settings", index)).outline().small().label(t("docs.open_file")).on_click(move |_, _, cx| cx.open_with_system(&file))
+                }
+                Broken::Git(_) => {
+                    let workspace = workspace.clone();
+                    Button::new(("docs-retry", index)).outline().small().label(t("docs.retry")).on_click(move |_, _, cx| {
+                        let _ = workspace.update(cx, |this, cx| this.forget_docs(cx));
+                    })
+                }
+            };
+            return block.child(div().pt_1().child(action)).into_any_element();
+        }
+        if row.writing {
+            block = block.child(
+                h_flex().gap_2().child(Spinner::new().xsmall().color(muted)).child(div().text_xs().child(t("docs.writing"))),
+            );
+        } else if !row.debt.is_empty() {
+            for file in row.debt.iter().take(FILES_SHOWN) {
+                block = block.child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap_1()
+                        .child(div().min_w_0().truncate().font_family(mono.clone()).text_xs().child(SharedString::from(short_path(file))))
+                        .when(row.unattributed.contains(file), |this| {
+                            this.child(
+                                div()
+                                    .flex_none()
+                                    .px_1()
+                                    .rounded(cx.theme().radius)
+                                    .border_1()
+                                    .border_color(border)
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(t("docs.not_this_session")),
+                            )
+                        }),
+                );
+            }
+            if row.debt.len() > FILES_SHOWN {
+                block = block.child(note(tr!("docs.more_files", count = row.debt.len() - FILES_SHOWN), muted));
+            }
+        }
+        if !row.writing && !row.faults.is_empty() {
+            for (file, fault) in row.faults.iter().take(FILES_SHOWN) {
+                block = block.child(note(format!("{} — {}", short_path(file), fault_text(fault)), theme.foreground));
+            }
+            if row.faults.len() > FILES_SHOWN {
+                block = block.child(note(tr!("docs.more_files", count = row.faults.len() - FILES_SHOWN), muted));
+            }
+        }
+        let owed = !row.writing && (!row.debt.is_empty() || !row.faults.is_empty());
+        let refused = self.cannot_ask(project);
+        if owed && let Some(reason) = refused {
+            block = block.child(note(reason.to_string(), muted));
+        }
+        let mut actions = h_flex().flex_wrap().gap_2().pt_1();
+        let mut any = false;
+        if owed {
+            let (workspace, id, top) = (workspace.clone(), id.clone(), row.path.clone());
+            actions = actions.child(Button::new(("docs-document", index)).outline().small().label(t("docs.document")).disabled(refused.is_some()).on_click(
+                move |_, window, cx| {
+                    let text = tr!("docs.prompt_document", path = top.display());
+                    let _ = workspace.update(cx, |this, cx| this.ask_session(&id, text, window, cx));
+                },
+            ));
+            any = true;
+        } else if !row.has_pages && !row.writing && !row.busy {
+            let (workspace, id, top) = (workspace.clone(), id.clone(), row.path.clone());
+            actions = actions.child(Button::new(("docs-create", index)).outline().small().label(t("docs.create")).disabled(refused.is_some()).on_click(
+                move |_, window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.open_docs_create(&id, top.clone(), window, cx));
+                },
+            ));
+            any = true;
+        }
+        if row.skips > 0
+            && let Some(repo) = row.id.clone()
+        {
+            let (workspace, name) = (workspace.clone(), row.name.clone());
+            actions = actions.child(Button::new(("docs-skips", index)).ghost().small().label(SharedString::from(tr!("docs.skips", count = row.skips))).on_click(
+                move |_, window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.open_docs_skips(&repo, &name, window, cx));
+                },
+            ));
+            any = true;
+        }
+        if any {
+            block = block.child(actions);
+        }
+        block.into_any_element()
+    }
+
+    /// The "…" menu of a repository under the mode: the commit check here, and switching the mode off.
+    fn render_row_menu(&self, row: &RepoStatus, repo: String, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let workspace = cx.entity().downgrade();
+        let (checked, name) = (row.commit_check, row.name.clone());
+        Button::new(("docs-row-menu", index))
+            .ghost()
+            .xsmall()
+            .icon(IconName::Ellipsis)
+            .dropdown_menu(move |menu, _, _| {
+                let (check, off, repo_check, repo_off, name) = (workspace.clone(), workspace.clone(), repo.clone(), repo.clone(), name.clone());
+                menu.item(PopupMenuItem::new(t("docs.precommit")).checked(checked).on_click(move |_, window, cx| {
+                    let _ = check.update(cx, |this, cx| this.docs_commit_check(&repo_check, !checked, window, cx));
+                }))
+                .separator()
+                .item(PopupMenuItem::new(t("docs.switch_off")).on_click(move |_, window, cx| {
+                    let (off, repo, name) = (off.clone(), repo_off.clone(), name.clone());
+                    let title = tr!("docs.off_title", name = name);
+                    window.open_alert_dialog(cx, move |alert, _, _| {
+                        let (off, repo, name) = (off.clone(), repo.clone(), name.clone());
+                        alert
+                            .title(SharedString::from(title.clone()))
+                            .description(t("docs.off_body"))
+                            .show_cancel(true)
+                            .cancel_text(t("common.cancel"))
+                            .ok_text(t("docs.off_ok"))
+                            .on_ok(move |_, window, cx| {
+                                let _ = off.update(cx, |this, cx| this.docs_switch_off(&repo, &name, window, cx));
+                                true
+                            })
+                    });
+                }))
+            })
+            .into_any_element()
+    }
+
+    /// "Add repository…": any folder in git goes on the card of this session; one not under the mode yet opens the
+    /// window that switches it on.
+    pub(crate) fn add_docs_repository(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.project(id).and_then(|project| project.session()).map(str::to_string) else {
             return;
         };
-        let folder = project.path().to_path_buf();
-        let name = project.folder().to_string();
-        let shared = self.projects_in(&folder).len() > 1;
+        let paths = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t("common.choose").into()) });
+        let id = id.to_string();
         cx.spawn_in(window, async move |this, cx| {
-            let (config, repos) = {
-                let folder = folder.clone();
-                cx.background_spawn(async move {
-                    let repos: Vec<RepoChoice> = docmode::repositories(&folder)
-                        .into_iter()
-                        .map(|relative| {
-                            let path = if relative == "." { folder.clone() } else { folder.join(&relative) };
-                            RepoChoice { taken: docmode::precommit_taken(&path), hooks_off: docmode::hooks_disabled(&path), relative }
-                        })
-                        .collect();
-                    (docmode::config(&folder), repos)
+            let Ok(Ok(Some(mut paths))) = paths.await else { return };
+            let Some(path) = paths.pop() else { return };
+            let data = crate::sync::Paths::real().app;
+            let found = cx
+                .background_spawn(async move {
+                    let top = docmode::top_of(&path)?;
+                    let on = docmode::id_of(&data, &top).is_some_and(|repo| docmode::registry(&data).is_on(&repo));
+                    Some((top, on))
                 })
-                .await
-            };
-            let _ = this.update_in(cx, |_, window, cx| {
-                if repos.is_empty() {
-                    window.push_notification(t("docs.need_git"), cx);
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some((top, on)) = found else {
+                    window.push_notification(t("docs.not_a_repository"), cx);
                     return;
+                };
+                let added = this.docs.added.entry(session).or_default();
+                if !added.contains(&top) {
+                    added.push(top.clone());
                 }
-                open_setup(cx.entity().downgrade(), SetupInput { folder, name, shared, config, repos }, window, cx);
+                this.forget_docs(cx);
+                if !on {
+                    this.open_docs_enable(&id, top, window, cx);
+                }
             });
         })
         .detach();
     }
 
-    /// The setup window saved the setting.
-    fn docs_saved(&mut self, folder: &Path, was: bool, now: bool, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if changed && (was || now) {
-            self.restart_for_docs(folder, cx);
-        }
-        if was && !now {
-            window.push_notification(t("docs.switched_off"), cx);
-        }
-        self.docs.views.remove(folder);
+    /// The window that switches the mode on for one repository. What it says about the repository is gathered first,
+    /// off the window's thread.
+    pub(crate) fn open_docs_enable(&mut self, _id: &str, top: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.store.root().to_path_buf();
+        cx.spawn_in(window, async move |this, cx| {
+            let input = {
+                let top = top.clone();
+                cx.background_spawn(async move {
+                    EnableInput {
+                        name: docmode::repo_name(&top),
+                        place: place(&root, &top),
+                        taken: docmode::precommit_taken(&top),
+                        hooks_off: docmode::hooks_disabled(&top),
+                        old_docs: docmode::docs_without_settings(&top),
+                        top,
+                    }
+                })
+                .await
+            };
+            let _ = this.update_in(cx, |_, window, cx| open_enable(cx.entity().downgrade(), input, window, cx));
+        })
+        .detach();
+    }
+
+    /// The window switched the mode on.
+    fn docs_enabled(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        window.push_notification(Notification::info(tr!("docs.switched_on", name = name)), cx);
+        crate::sync::share_projects_now();
         self.forget_docs(cx);
         cx.notify();
     }
 
-    fn open_docs_create(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project(id).cloned() else {
-            return;
-        };
+    /// "Turn off documentation mode…" in a row's menu, confirmed.
+    pub(crate) fn docs_switch_off(&mut self, id: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let data = crate::sync::Paths::real().app;
+        let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
+        match docmode::switch_off(&data, id, &exe) {
+            Ok(()) => window.push_notification(Notification::info(tr!("docs.switched_off", name = name)), cx),
+            Err(error) => window.push_notification(tr!("docs.save_failed", error = error), cx),
+        }
+        crate::sync::share_projects_now();
+        self.forget_docs(cx);
+        cx.notify();
+    }
+
+    /// "Check before a commit" in a row's menu: the commit check of a repository on this computer.
+    pub(crate) fn docs_commit_check(&mut self, id: &str, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let data = crate::sync::Paths::real().app;
+        let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
+        if let Err(error) = docmode::set_commit_check(&data, id, on, &exe) {
+            window.push_notification(tr!("docs.save_failed", error = error), cx);
+        }
+        self.forget_docs(cx);
+        cx.notify();
+    }
+
+    fn open_docs_create(&mut self, id: &str, top: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = cx.entity().downgrade();
         let id = id.to_string();
-        let title = tr!("docs.create_title", name = project.folder());
+        let title = tr!("docs.create_title", name = docmode::repo_name(&top));
         window.open_alert_dialog(cx, move |alert, _, _| {
-            let (workspace, id) = (workspace.clone(), id.clone());
+            let (workspace, id, top) = (workspace.clone(), id.clone(), top.clone());
             alert
                 .title(SharedString::from(title.clone()))
                 .description(t("docs.create_body"))
@@ -544,28 +612,26 @@ impl Workspace {
                 .cancel_text(t("common.cancel"))
                 .ok_text(t("docs.create_ok"))
                 .on_ok(move |_, window, cx| {
-                    let _ = workspace.update(cx, |this, cx| this.create_docs(&id, window, cx));
+                    let _ = workspace.update(cx, |this, cx| this.create_docs(&id, &top, window, cx));
                     true
                 })
         });
     }
 
-    /// Keep a copy of the READMEs that will be rewritten, then ask the session to write the documentation.
-    fn create_docs(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project(id).cloned() else {
+    /// Keep a copy of the README that will be rewritten, then ask the session to write the documentation.
+    fn create_docs(&mut self, id: &str, top: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = self.project(id).map(|project| project.path().to_path_buf()) else {
             return;
         };
-        let folder = project.path().to_path_buf();
-        if let Err(error) = back_up_readmes(&folder, &docmode::config(&folder).repos) {
+        if let Err(error) = back_up_readme(&folder, top) {
             window.push_notification(tr!("docs.backup_failed", error = error), cx);
             return;
         }
-        self.ask_session(id, t("docs.prompt_create").to_string(), window, cx);
+        self.ask_session(id, tr!("docs.prompt_create", path = top.display()), window, cx);
     }
 
-    fn open_docs_skips(&mut self, folder: &Path, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let mut skips = docmode::skips(folder);
-        skips.reverse();
+    fn open_docs_skips(&mut self, repo: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let skips = docmode::skips(&crate::sync::Paths::real().app, repo);
         let title: SharedString = tr!("docs.skips_title", name = name).into();
         window.open_sheet(cx, move |sheet, _, cx| {
             let theme = cx.theme();
@@ -589,100 +655,74 @@ impl Workspace {
         });
     }
 
-    /// For checking without clicks (`PULT_DO`): `docs-setup:<key>`, `docs-create:<key>`, `docs-skips:<key>`.
-    pub(crate) fn docs_script(&mut self, command: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match command {
-            "docs-setup" => self.open_docs_setup(id, window, cx),
-            "docs-create" => self.open_docs_create(id, window, cx),
-            "docs-skips" => {
-                if let Some(project) = self.project(id).cloned() {
-                    self.open_docs_skips(project.path(), project.folder(), window, cx);
+    /// For checking without clicks (`PULT_DO`): `docs-enable:<project>:<folder>`, `docs-add:<project>`.
+    pub(crate) fn docs_script(&mut self, parts: &[&str], window: &mut Window, cx: &mut Context<Self>) {
+        match parts {
+            ["docs-enable", id, folder] => {
+                if let Some(top) = docmode::top_of(Path::new(folder)) {
+                    self.open_docs_enable(id, top, window, cx);
                 }
             }
+            ["docs-add", id] => self.add_docs_repository(id, window, cx),
             _ => {}
         }
     }
 }
 
-/// `.pult/backups/README-<repository>-<time>.md` for every chosen repository that has a README.
-fn back_up_readmes(folder: &Path, repos: &[String]) -> Result<(), String> {
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or_default();
-    for relative in repos {
-        let repo = if relative == "." { folder.to_path_buf() } else { folder.join(relative) };
-        let readme = repo.join("README.md");
-        if !readme.is_file() {
-            continue;
-        }
-        let backups = folder.join(crate::sync::DOT_PULT).join("backups");
-        std::fs::create_dir_all(&backups).map_err(|error| error.to_string())?;
-        let name = if relative == "." { "root".to_string() } else { relative.replace('/', "-") };
-        std::fs::copy(&readme, backups.join(format!("README-{name}-{at}.md"))).map_err(|error| error.to_string())?;
+/// `.pult/backups/README-<repository>-<time>.md` of the project, if the repository has a README.
+fn back_up_readme(folder: &Path, top: &Path) -> Result<(), String> {
+    let readme = top.join("README.md");
+    if !readme.is_file() {
+        return Ok(());
     }
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or_default();
+    let backups = folder.join(crate::sync::DOT_PULT).join("backups");
+    std::fs::create_dir_all(&backups).map_err(|error| error.to_string())?;
+    crate::sync::exclude_from_git(folder);
+    std::fs::copy(&readme, backups.join(format!("README-{}-{at}.md", docmode::repo_name(top)))).map_err(|error| error.to_string())?;
     Ok(())
 }
 
-// ───────────────────────────── the setup window ─────────────────────────────
+// ───────────────────────────── switching on ─────────────────────────────
 
-#[derive(Clone)]
-struct RepoChoice {
-    relative: String,
+struct EnableInput {
+    top: PathBuf,
+    name: String,
+    place: String,
     taken: Option<HookTaken>,
     /// The repository's Claude Code settings switch all hooks off.
     hooks_off: bool,
+    /// `docs/` has pages written before the mode.
+    old_docs: bool,
 }
 
-struct SetupInput {
-    folder: PathBuf,
-    name: String,
-    shared: bool,
-    config: Config,
-    repos: Vec<RepoChoice>,
-}
-
-struct DocsSetup {
+struct DocsEnable {
     workspace: WeakEntity<Workspace>,
-    input: SetupInput,
-    selected: BTreeSet<String>,
+    input: EnableInput,
     precommit: bool,
-    filter: Entity<InputState>,
     saving: bool,
     error: Option<String>,
 }
 
-impl DocsSetup {
-    fn label(&self, relative: &str) -> String {
-        if relative == "." { self.input.name.clone() } else { relative.to_string() }
-    }
-
-    fn save(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+impl DocsEnable {
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
         self.saving = true;
         self.error = None;
-        let before = self.input.config.clone();
-        let wanted = if enabled {
-            Config { enabled: true, repos: self.selected.iter().cloned().collect(), precommit: self.precommit }
-        } else {
-            Config { enabled: false, ..before.clone() }
-        };
-        let (folder, data) = (self.input.folder.clone(), crate::sync::Paths::real().app);
+        let (top, precommit) = (self.input.top.clone(), self.precommit && self.input.taken.is_none());
+        let data = crate::sync::Paths::real().app;
         let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
         cx.spawn_in(window, async move |this, cx| {
-            let result = {
-                let (folder, wanted) = (folder.clone(), wanted.clone());
-                cx.background_spawn(async move { docmode::apply(&data, &folder, &wanted, &exe) }).await
-            };
+            let result = cx.background_spawn(async move { docmode::switch_on(&data, &top, precommit, &exe) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 match result {
-                    Ok(()) => {
+                    Ok(_) => {
                         window.close_dialog(cx);
-                        // The commit check alone doesn't concern running sessions.
-                        let changed = before.enabled != wanted.enabled || before.repos != wanted.repos;
-                        let _ = this
-                            .workspace
-                            .update(cx, |workspace, cx| workspace.docs_saved(&folder, before.enabled, wanted.enabled, changed, window, cx));
+                        let name = this.input.name.clone();
+                        let _ = this.workspace.update(cx, |workspace, cx| workspace.docs_enabled(&name, window, cx));
                     }
                     Err(error) => this.error = Some(error),
                 }
@@ -694,149 +734,67 @@ impl DocsSetup {
     }
 }
 
-impl Render for DocsSetup {
+impl Render for DocsEnable {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, border, danger, warning) = (theme.muted_foreground, theme.border, theme.danger, theme.warning);
+        let (muted, border, danger, warning, mono) = (theme.muted_foreground, theme.border, theme.danger, theme.warning, theme.mono_font_family.clone());
         let radius = theme.radius;
-        let was = self.input.config.enabled;
-        let many = self.input.repos.len() > 8;
-        let needle = self.filter.read(cx).value().trim().to_lowercase();
-        let visible: Vec<&RepoChoice> =
-            self.input.repos.iter().filter(|repo| self.label(&repo.relative).to_lowercase().contains(&needle)).collect();
-        let rows: Vec<AnyElement> = visible
-            .iter()
-            .enumerate()
-            .map(|(index, repo)| {
-                let relative = repo.relative.clone();
-                Checkbox::new(("docs-choice", index))
-                    .checked(self.selected.contains(&relative))
-                    .label(self.label(&relative))
-                    .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                        if *checked {
-                            this.selected.insert(relative.clone());
-                        } else {
-                            this.selected.remove(&relative);
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-
-        let chosen: Vec<&RepoChoice> = self.input.repos.iter().filter(|repo| self.selected.contains(&repo.relative)).collect();
-        let hooks_off: Vec<String> = chosen.iter().filter(|repo| repo.hooks_off).map(|repo| self.label(&repo.relative)).collect();
-        let taken: Vec<String> = chosen.iter().filter(|repo| repo.taken.is_some()).map(|repo| self.label(&repo.relative)).collect();
-        // Every chosen repository has hooks of its own: there is nothing the check could be put into.
-        let no_precommit = !chosen.is_empty() && taken.len() == chosen.len();
+        let alert = |text: &'static str| div().p_2().border_1().border_color(warning).rounded(radius).text_xs().child(text);
+        let taken = self.input.taken.is_some();
         let command = docmode::precommit_command(&std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe()));
-
         v_flex()
             .gap_3()
             .text_sm()
+            .child(div().mt(px(-8.)).font_family(mono).text_xs().text_color(muted).child(SharedString::from(self.input.place.clone())))
             .child(div().text_color(muted).child(t("docs.setup_body")))
-            .when(self.input.shared, |this| {
-                this.child(div().text_xs().text_color(muted).child(SharedString::from(tr!("docs.shared_by_subprojects", name = self.input.name))))
-            })
-            .when(many, |this| this.child(Input::new(&self.filter)))
-            .child(
-                v_flex()
-                    .gap_2()
-                    .max_h(rems(11.))
-                    .overflow_y_scrollbar()
-                    .when(rows.is_empty(), |this| {
-                        this.child(div().text_color(muted).child(SharedString::from(tr!("docs.filter_empty", filter = needle))))
-                    })
-                    .children(rows),
-            )
-            .when(many, |this| {
-                this.child(div().text_xs().text_color(muted).child(SharedString::from(tr!(
-                    "docs.chosen",
-                    count = self.selected.len(),
-                    total = self.input.repos.len()
-                ))))
-            })
-            .when(!hooks_off.is_empty(), |this| {
-                this.child(
-                    div()
-                        .p_2()
-                        .border_1()
-                        .border_color(warning)
-                        .rounded(radius)
-                        .text_xs()
-                        .child(SharedString::from(tr!("docs.hooks_off", repos = hooks_off.join(", ")))),
-                )
-            })
+            .when(self.input.old_docs, |this| this.child(alert(t("docs.old_docs"))))
+            .when(self.input.hooks_off, |this| this.child(alert(t("docs.hooks_off"))))
             .child(div().h(px(1.)).bg(border))
             .child(
                 v_flex()
                     .gap_1()
                     .child(
                         Checkbox::new("docs-precommit")
-                            .checked(self.precommit && !no_precommit)
-                            .disabled(no_precommit)
+                            .checked(self.precommit && !taken)
+                            .disabled(taken)
                             .label(t("docs.precommit"))
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 this.precommit = *checked;
                                 cx.notify();
                             })),
                     )
-                    .child(div().pl_6().text_xs().text_color(muted).child(t("docs.precommit_hint"))),
+                    .child(div().pl_6().text_xs().text_color(muted).child(if taken { t("docs.precommit_taken") } else { t("docs.precommit_hint") })),
             )
-            .when(!taken.is_empty(), |this| {
-                this.child(
-                    v_flex()
-                        .items_start()
-                        .gap_1()
-                        .child(div().text_xs().text_color(muted).child(SharedString::from(tr!("docs.precommit_taken", repos = taken.join(", ")))))
-                        .child(Button::new("docs-copy-hook").outline().xsmall().label(t("docs.copy_command")).on_click(move |_, window, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-                            window.push_notification(t("docs.command_copied"), cx);
-                        })),
-                )
+            .when(taken, |this| {
+                this.child(div().child(Button::new("docs-copy-hook").outline().xsmall().label(t("docs.copy_command")).on_click(move |_, window, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                    window.push_notification(t("docs.command_copied"), cx);
+                })))
             })
-            .when(!was, |this| this.child(div().text_xs().text_color(muted).child(t("docs.setup_files"))))
+            .child(div().text_xs().text_color(muted).child(t("docs.setup_files")))
             .when_some(self.error.clone(), |this, error| {
                 this.child(div().text_xs().text_color(danger).child(SharedString::from(tr!("docs.save_failed", error = error))))
             })
             .child(
                 h_flex()
                     .gap_2()
-                    .when(was, |this| {
-                        this.child(Button::new("docs-off").outline().label(t("docs.switch_off")).disabled(self.saving).on_click(
-                            cx.listener(|this, _, window, cx| this.save(false, window, cx)),
-                        ))
-                    })
-                    .child(div().flex_1())
+                    .justify_end()
                     .child(div().flex_none().child(DialogClose::new().child(Button::new("docs-cancel").outline().label(t("common.cancel")))))
                     .child(
                         Button::new("docs-save")
                             .primary()
-                            .label(if was { t("docs.save") } else { t("docs.switch_on") })
-                            .disabled(self.selected.is_empty() || self.saving)
+                            .label(t("docs.switch_on"))
+                            .disabled(self.saving)
                             .loading(self.saving)
-                            .on_click(cx.listener(|this, _, window, cx| this.save(true, window, cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )
     }
 }
 
-fn open_setup(workspace: WeakEntity<Workspace>, input: SetupInput, window: &mut Window, cx: &mut Context<Workspace>) {
-    let filter = cx.new(|cx| InputState::new(window, cx).placeholder(t("docs.filter")));
-    let selected: BTreeSet<String> = if input.config.enabled {
-        input.config.repos.iter().filter(|chosen| input.repos.iter().any(|repo| &repo.relative == *chosen)).cloned().collect()
-    } else if input.repos.len() == 1 {
-        // The only repository there is. With several, nothing is chosen: files go only where the person says.
-        input.repos.iter().map(|repo| repo.relative.clone()).collect()
-    } else {
-        BTreeSet::new()
-    };
+fn open_enable(workspace: WeakEntity<Workspace>, input: EnableInput, window: &mut Window, cx: &mut Context<Workspace>) {
     let title: SharedString = tr!("docs.setup_title", name = input.name).into();
-    let precommit = input.config.precommit;
-    let view = cx.new(|cx| {
-        cx.observe(&filter, |_, _, cx| cx.notify()).detach();
-        DocsSetup { workspace, input, selected, precommit, filter: filter.clone(), saving: false, error: None }
-    });
+    let view: Entity<DocsEnable> = cx.new(|_| DocsEnable { workspace, input, precommit: false, saving: false, error: None });
     window.open_dialog(cx, move |dialog, _, _| {
         dialog.w(px(460.)).close_button(false).child(
             v_flex()

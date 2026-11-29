@@ -468,6 +468,9 @@ fn scan(paths: &Paths, scope: &Scope) -> (Vec<Item>, BTreeMap<String, String>) {
     if let Some(item) = shared_item(paths) {
         items.push(item);
     }
+    if let Some(item) = shared_docs_item(paths) {
+        items.push(item);
+    }
     (items, places)
 }
 
@@ -620,6 +623,21 @@ fn shared_item(paths: &Paths) -> Option<Item> {
     pins.presence = crate::presence::Presence::load();
     let text = serde_json::to_string_pretty(&pins).ok()? + "\n";
     let file = format!("projects-{device}.json");
+    let path = shared_dir(paths).join(&file);
+    if fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+        write_file(&path, text.as_bytes(), false).ok()?;
+    }
+    Some(Item { place: "pult:".into(), file, path, log: false })
+}
+
+/// This computer's changes of documentation mode's list of repositories, as the other computers receive them.
+fn shared_docs_item(paths: &Paths) -> Option<Item> {
+    let device = config(paths)?.device;
+    if device.is_empty() || !device.chars().all(|char| char.is_ascii_alphanumeric() || char == '-' || char == '_') {
+        return None;
+    }
+    let text = fs::read_to_string(paths.app.join("docs-repos.json")).ok()?;
+    let file = crate::docmode::shared_file(&device);
     let path = shared_dir(paths).join(&file);
     if fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
         write_file(&path, text.as_bytes(), false).ok()?;
@@ -1373,7 +1391,7 @@ fn local_path(paths: &Paths, place: &str, file: &str) -> Option<PathBuf> {
         if let Some(rest) = file.strip_prefix("folder/") {
             return folder_path(paths, rest);
         }
-        let simple = !file.contains('/') && file.starts_with("projects-") && file.ends_with(".json");
+        let simple = !file.contains('/') && (file.starts_with("projects-") || crate::docmode::is_shared_file(file)) && file.ends_with(".json");
         return simple.then(|| shared_dir(paths).join(file));
     }
     let dir = dir_name_for(place, &paths.root, &paths.home)?;

@@ -1,16 +1,23 @@
-//! Documentation mode: in a project that has it on, a change of the code is followed by a change of `docs/`, or
-//! by a recorded reason why it needs none (`docs_standard.rs` holds the standard itself).
+//! Documentation mode: in a git repository that has it on, a change of the code is followed by a change of `docs/`,
+//! or by a recorded reason why it needs none (`docs_standard.rs` holds the standard itself).
 //!
-//! - The project's setting is `<project>/.pult/docmode.json` (it travels between computers with `.pult`): the
-//!   repositories inside the project folder it applies to, and whether commits are checked too.
-//! - Pult starts the project's sessions with hooks in their own `--settings` file (`session_settings`); nothing of
-//!   the person's Claude Code settings or of the repository is touched. `pult docs hook` answers them.
-//! - What is not documented yet is the difference between a repository's **base** (the last state known to be
-//!   documented, a commit under `refs/pult/…`) and its working state. A turn that ends with such files of its own
-//!   is not let go (`Stop` answers `block`). What slips through — an interrupted turn, an API error, Claude Code
-//!   giving up after repeated blocks — stays in the base as debt.
-//! - Changes made between turns, outside the sessions (the person's own edits, a pull, a switch of branch), are
-//!   taken into the base without questions; the optional pre-commit check is what looks at those.
+//! - The mode belongs to a **repository**, not to a project or a session. Pult keeps the list of repositories with
+//!   the mode on (`docs-repos.json` in its data folder; each computer's own changes travel as `shared/docs-<computer>.json`,
+//!   the later change of an entry wins). A repository is known by its `origin` (without user and password), else by
+//!   its first commit, so it is the same entry wherever it lies on each computer.
+//! - A working copy is checked when its repository is on **and** `docs/.docs.toml` is in it: a computer whose copy
+//!   hasn't been pulled yet waits. The file is the standard's settings, never the switch.
+//! - Every session Pult starts has the hooks in its own `--settings` (`session_settings`); `pult docs hook` answers
+//!   them and does nothing when no repository is on. A session is checked on every on-repository it changes, from any
+//!   project or subproject, inside or outside the project folder. Claude Code outside Pult is not checked.
+//! - What is undocumented is the difference between a working copy's **base** (the last state known to be documented,
+//!   a commit under `refs/pult/docs/…`) and its working state. A turn that ends with such files of its own is not let
+//!   go (`Stop` answers `block`). What slips through — an interrupted turn, an API error, giving up after repeated
+//!   blocks — stays as debt. A repository first touched in the middle of a turn joins it before the tool runs
+//!   (`PreToolUse`), so earlier changes are never blamed on the turn.
+//! - Changes made between turns (by hand, `git pull`) are taken into the base without questions, and so are the files
+//!   a `git checkout`/`pull` inside a turn brought; the optional pre-commit check is what looks at changes by hand.
+//! - "Continue here" carries a working copy's base and debt with its code (`carried`, `adopt`).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -28,10 +35,12 @@ use sha2::{Digest as _, Sha256};
 use crate::code::{git, git_command, run, working_tree};
 use crate::docs_standard::{self as standard, Fault, SettingsError};
 
-/// The project's setting, inside its `.pult` folder.
-const CONFIG: &str = "docmode.json";
-/// Reasons given instead of documentation, newest last.
-const SKIPS: &str = "docmode-skips.jsonl";
+/// This computer's own changes of the list of repositories.
+const REGISTRY: &str = "docs-repos.json";
+/// Repositories' identities by working copy (`top → id`): also where each repository lies on this computer.
+const IDS: &str = "ids.json";
+/// Sessions that were told the standard, and for which repositories.
+const INTRODUCED: &str = "introduced.json";
 pub const SKIPS_KEPT: usize = 200;
 /// How many times in a row a turn is not let go before Pult gives up and leaves the debt (Claude Code itself
 /// gives up after 8).
@@ -64,27 +73,243 @@ fn write_file(path: &Path, text: &str) -> Result<(), String> {
     fs::write(&draft, text).and_then(|()| fs::rename(&draft, path)).map_err(|error| error.to_string())
 }
 
-// ───────────────────────────── the project's setting ─────────────────────────────
+/// Run `work` under an exclusive lock of `lock` (hooks of several sessions run at the same time).
+fn locked<T>(lock: &Path, work: impl FnOnce() -> T) -> Result<T, String> {
+    if let Some(parent) = lock.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let file = fs::OpenOptions::new().create(true).append(true).open(lock).map_err(|error| error.to_string())?;
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: a lock on a file this function holds open; released when it is closed.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+    Ok(work())
+}
+
+fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+// ───────────────────────────── the list of repositories ─────────────────────────────
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Config {
-    pub enabled: bool,
-    /// Repositories, relative to the project folder; `.` — the folder itself.
-    pub repos: Vec<String>,
+pub struct Entry {
+    pub on: bool,
+    /// When it was switched (the later switch wins between computers).
+    pub at: u64,
+    /// The repository's folder name, for people.
     #[serde(default)]
-    pub precommit: bool,
+    pub name: String,
 }
 
-fn config_path(folder: &Path) -> PathBuf {
-    folder.join(crate::sync::DOT_PULT).join(CONFIG)
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skip {
+    pub at: u64,
+    /// The project (and subproject) whose session gave the reason ("" — unknown).
+    #[serde(default)]
+    pub sub: String,
+    pub files: Vec<String>,
+    pub reason: String,
 }
 
-pub fn config(folder: &Path) -> Config {
-    fs::read_to_string(config_path(folder)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Registry {
+    #[serde(default)]
+    pub repos: BTreeMap<String, Entry>,
+    /// Reasons given instead of documentation, by repository, oldest first.
+    #[serde(default)]
+    pub skips: BTreeMap<String, Vec<Skip>>,
 }
 
-fn repo_path(folder: &Path, relative: &str) -> PathBuf {
-    if relative == "." { folder.to_path_buf() } else { folder.join(relative) }
+impl Registry {
+    pub fn is_on(&self, id: &str) -> bool {
+        self.repos.get(id).is_some_and(|entry| entry.on)
+    }
+
+    pub fn any_on(&self) -> bool {
+        self.repos.values().any(|entry| entry.on)
+    }
+
+    /// Fold another computer's list in: the later switch of an entry wins, reasons add up.
+    fn merge(&mut self, other: Registry) {
+        for (id, entry) in other.repos {
+            match self.repos.get(&id) {
+                Some(mine) if mine.at >= entry.at => {}
+                _ => {
+                    self.repos.insert(id, entry);
+                }
+            }
+        }
+        for (id, skips) in other.skips {
+            let all = self.skips.entry(id).or_default();
+            for skip in skips {
+                if !all.contains(&skip) {
+                    all.push(skip);
+                }
+            }
+            all.sort_by_key(|skip| skip.at);
+            let from = all.len().saturating_sub(SKIPS_KEPT);
+            all.drain(..from);
+        }
+    }
+}
+
+fn own_registry(data: &Path) -> PathBuf {
+    data.join(REGISTRY)
+}
+
+/// The list as all computers have it: this computer's own changes and those that came from the others.
+pub fn registry(data: &Path) -> Registry {
+    let mut all: Registry = read_json(&own_registry(data));
+    if let Ok(entries) = fs::read_dir(data.join("shared")) {
+        for entry in entries.flatten() {
+            if is_shared_file(&entry.file_name().to_string_lossy()) {
+                all.merge(read_json(&entry.path()));
+            }
+        }
+    }
+    all
+}
+
+/// The file a computer shares its changes of the list in.
+pub fn shared_file(device: &str) -> String {
+    format!("docs-{device}.json")
+}
+
+pub fn is_shared_file(name: &str) -> bool {
+    !name.contains('/') && name.starts_with("docs-") && name.ends_with(".json")
+}
+
+/// Change this computer's own list. Only its own entries go into it, merged with what it knew.
+fn edit_registry(data: &Path, work: impl FnOnce(&mut Registry)) -> Result<(), String> {
+    let path = own_registry(data);
+    locked(&path.with_extension("lock"), || {
+        let mut own: Registry = read_json(&path);
+        work(&mut own);
+        write_file(&path, &(serde_json::to_string_pretty(&own).map_err(|error| error.to_string())? + "\n"))
+    })?
+}
+
+fn switch_entry(data: &Path, id: &str, name: &str, on: bool) -> Result<(), String> {
+    edit_registry(data, |own| {
+        own.repos.insert(id.to_string(), Entry { on, at: now(), name: name.to_string() });
+    })
+}
+
+fn add_skips(data: &Path, id: &str, added: Vec<Skip>) {
+    if added.is_empty() {
+        return;
+    }
+    let _ = edit_registry(data, |own| {
+        let all = own.skips.entry(id.to_string()).or_default();
+        all.extend(added);
+        let from = all.len().saturating_sub(SKIPS_KEPT);
+        all.drain(..from);
+    });
+}
+
+/// Reasons given in a repository, newest first, from every computer.
+pub fn skips(data: &Path, id: &str) -> Vec<Skip> {
+    let mut all = registry(data).skips.remove(id).unwrap_or_default();
+    all.reverse();
+    all
+}
+
+// ───────────────────────────── which repository ─────────────────────────────
+
+/// The working copy a path belongs to (the folder at the top of its checkout or worktree).
+pub fn top_of(path: &Path) -> Option<PathBuf> {
+    let mut dir = if path.is_dir() { path.to_path_buf() } else { path.parent()?.to_path_buf() };
+    while !dir.is_dir() {
+        dir = dir.parent()?.to_path_buf();
+    }
+    git(&dir, &["rev-parse", "--show-toplevel"]).ok().filter(|top| !top.is_empty()).map(|top| real(Path::new(&top)))
+}
+
+/// `origin` as one string for every way of writing it: no scheme, user or password, host in lower case, no `.git`.
+pub fn normalize_remote(url: &str) -> String {
+    let url = url.trim();
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let (host, path) = match rest.split_once('/') {
+        Some((host, path)) if url.contains("://") => (host, path),
+        _ => match rest.split_once(':') {
+            Some((host, path)) => (host, path),
+            None => (rest, ""),
+        },
+    };
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    let host = host.split(':').next().unwrap_or(host).to_lowercase();
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    format!("{host}/{path}")
+}
+
+/// A repository's identity, the same on every computer: its `origin`, else its first commit. `None` — a repository
+/// without a commit.
+pub fn repo_id(top: &Path) -> Option<String> {
+    if let Ok(url) = git(top, &["config", "--get", "remote.origin.url"])
+        && !url.is_empty()
+    {
+        return Some(normalize_remote(&url));
+    }
+    let roots = git(top, &["rev-list", "--max-parents=0", "HEAD"]).ok()?;
+    let mut roots: Vec<&str> = roots.lines().collect();
+    roots.sort_unstable();
+    roots.first().map(|root| format!("root:{root}"))
+}
+
+fn ids_path(data: &Path) -> PathBuf {
+    state_dir(data).join(IDS)
+}
+
+/// The identity of a working copy's repository, remembered (it is needed on every edit a session makes).
+pub fn id_of(data: &Path, top: &Path) -> Option<String> {
+    let key = real(top).to_string_lossy().into_owned();
+    let known: BTreeMap<String, String> = read_json(&ids_path(data));
+    if let Some(id) = known.get(&key) {
+        return Some(id.clone());
+    }
+    let id = repo_id(top)?;
+    let path = ids_path(data);
+    let _ = locked(&path.with_extension("lock"), || {
+        let mut known: BTreeMap<String, String> = read_json(&path);
+        known.insert(key, id.clone());
+        let _ = write_file(&path, &serde_json::to_string_pretty(&known).unwrap_or_default());
+    });
+    Some(id)
+}
+
+/// Where a repository lies on this computer: its working copies that are still there.
+pub fn local_tops(data: &Path, id: &str) -> Vec<PathBuf> {
+    let known: BTreeMap<String, String> = read_json(&ids_path(data));
+    known.into_iter().filter(|(_, other)| other == id).map(|(top, _)| PathBuf::from(top)).filter(|top| top.join(".git").exists()).collect()
+}
+
+/// Remember the identities of the repositories in some folders, so that an entry from another computer finds its
+/// copy here.
+pub fn discover(data: &Path, folders: &[PathBuf]) {
+    for folder in folders {
+        for relative in repositories(folder) {
+            let top = if relative == "." { folder.clone() } else { folder.join(&relative) };
+            let _ = id_of(data, &top);
+        }
+    }
+}
+
+/// A working copy under the mode: its repository is on and the standard's settings file has reached it.
+fn active(data: &Path, registry: &Registry, top: &Path) -> Option<String> {
+    let id = id_of(data, top)?;
+    (registry.is_on(&id) && top.join(standard::SETTINGS_FILE).is_file()).then_some(id)
+}
+
+/// The repository's folder name (of its main checkout, for a worktree).
+pub fn repo_name(top: &Path) -> String {
+    let main = git(top, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .ok()
+        .map(PathBuf::from)
+        .filter(|common| common.file_name().is_some_and(|name| name == ".git"))
+        .and_then(|common| common.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| top.to_path_buf());
+    main.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// The git repositories of a project folder: itself and those inside it, three folders deep. Hidden folders and
@@ -178,55 +403,104 @@ fn prepare_repository(repo: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(made)
 }
 
-/// Save the project's setting and make the repositories ready: the settings file, the index, the base to count
-/// debt from (what is there now needs no documentation) and the pre-commit hook. Nothing changes if a file can't
-/// be written.
-pub fn apply(data: &Path, folder: &Path, wanted: &Config, exe: &Path) -> Result<(), String> {
-    let before = config(folder);
-    let mut made = Vec::new();
-    if wanted.enabled {
-        for relative in &wanted.repos {
-            match prepare_repository(&repo_path(folder, relative)) {
-                Ok(files) => made.extend(files),
-                Err(error) => {
-                    for path in made {
-                        let _ = fs::remove_file(path);
-                    }
-                    return Err(error);
-                }
-            }
+// ───────────────────────────── switching on and off ─────────────────────────────
+
+/// Switch the mode on for the repository of a working copy: the standard's files where they are missing, the base
+/// to count debt from (what is there now needs no documentation), the pre-commit hook, the entry in the list.
+/// Nothing changes if a file can't be written.
+pub fn switch_on(data: &Path, top: &Path, precommit: bool, exe: &Path) -> Result<String, String> {
+    let id = id_of(data, top).ok_or("the repository has no commits yet")?;
+    let made = prepare_repository(top)?;
+    if let Err(error) = set_precommit(top, precommit, exe) {
+        for path in made {
+            let _ = fs::remove_file(path);
         }
+        return Err(error);
     }
-    let text = serde_json::to_string_pretty(wanted).map_err(|error| error.to_string())?;
-    write_file(&config_path(folder), &(text + "\n"))?;
-    crate::sync::exclude_from_git(folder);
-    for relative in before.repos.iter().chain(&wanted.repos).collect::<BTreeSet<_>>() {
-        let repo = repo_path(folder, relative);
-        let active = wanted.enabled && wanted.repos.contains(relative);
-        set_precommit(&repo, active && wanted.precommit, exe)?;
-        let was_active = before.enabled && before.repos.contains(relative);
-        if active && !was_active {
-            // Counting starts now: whatever was changed before is not debt.
-            with_state(data, &repo, |state| *state = State::default())?;
-            if let Ok(tree) = snapshot(data, &repo) {
-                with_state(data, &repo, |state| state.start_from(&repo, &tree))?;
-            }
-        }
+    with_state(data, top, |state| *state = State::default())?;
+    if let Ok(tree) = snapshot(data, top) {
+        with_state(data, top, |state| state.start_from(top, &tree))?;
+    }
+    switch_entry(data, &id, &repo_name(top), true)?;
+    Ok(id)
+}
+
+/// Stop checking a repository everywhere; `docs/` stays, Pult's own commit hooks here go.
+pub fn switch_off(data: &Path, id: &str, exe: &Path) -> Result<(), String> {
+    let name = registry(data).repos.get(id).map(|entry| entry.name.clone()).unwrap_or_default();
+    switch_entry(data, id, &name, false)?;
+    for top in local_tops(data, id) {
+        let _ = set_precommit(&top, false, exe);
     }
     Ok(())
 }
 
-/// On a computer where the setting arrived with `.pult`: the pre-commit hooks it asks for.
-pub fn ensure_precommit(folder: &Path, exe: &Path) {
-    let config = config(folder);
-    if !config.enabled {
-        return;
+/// The commit check of a repository on this computer (it is a choice of each computer, not shared).
+pub fn set_commit_check(data: &Path, id: &str, on: bool, exe: &Path) -> Result<(), String> {
+    for top in local_tops(data, id) {
+        set_precommit(&top, on, exe)?;
     }
-    for relative in &config.repos {
-        let repo = repo_path(folder, relative);
-        if repo.join(".git").exists() {
-            let _ = set_precommit(&repo, config.precommit, exe);
+    Ok(())
+}
+
+/// Whether Pult's pre-commit hook is in a working copy.
+pub fn commit_check(top: &Path) -> bool {
+    precommit_path(top).ok().and_then(|path| fs::read_to_string(path).ok()).is_some_and(|text| text.contains(PRECOMMIT_MARK))
+}
+
+/// On a computer where a repository was switched off elsewhere: Pult's commit hooks of it go.
+pub fn ensure_precommit(data: &Path, exe: &Path) {
+    for (id, entry) in registry(data).repos {
+        if !entry.on {
+            let _ = set_commit_check(data, &id, false, exe);
         }
+    }
+}
+
+/// Pult 0.4.0 kept the mode per project folder (`.pult/docmode.json`): its repositories go into the list, with their
+/// bases, debt and reasons. The old files are renamed, so this happens once.
+pub fn migrate(data: &Path, folders: &[PathBuf]) {
+    #[derive(Deserialize, Default)]
+    struct Old {
+        #[serde(default)]
+        enabled: bool,
+        #[serde(default)]
+        repos: Vec<String>,
+    }
+    for folder in folders {
+        let dot = folder.join(crate::sync::DOT_PULT);
+        let config = dot.join("docmode.json");
+        if !config.is_file() {
+            continue;
+        }
+        let old: Old = read_json(&config);
+        let skips: Vec<Skip> = fs::read_to_string(dot.join("docmode-skips.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let mut ids = Vec::new();
+        if old.enabled {
+            for relative in &old.repos {
+                let top = if relative == "." { folder.clone() } else { folder.join(relative) };
+                if let Some(id) = top.join(".git").exists().then(|| id_of(data, &top)).flatten() {
+                    let _ = switch_entry(data, &id, &repo_name(&top), true);
+                    ids.push((relative.clone(), id));
+                }
+            }
+        }
+        for (relative, id) in &ids {
+            // Reasons named their files "<repository>/<file>" when the project had several repositories.
+            let prefix = format!("{relative}/");
+            let mine: Vec<Skip> = skips
+                .iter()
+                .filter(|skip| ids.len() == 1 || skip.files.iter().any(|file| file.starts_with(&prefix)))
+                .cloned()
+                .collect();
+            add_skips(data, id, mine);
+        }
+        let _ = fs::rename(&config, dot.join("docmode.json.migrated"));
+        let _ = fs::rename(dot.join("docmode-skips.jsonl"), dot.join("docmode-skips.jsonl.migrated"));
     }
 }
 
@@ -244,6 +518,9 @@ struct Turn {
     /// It wasn't let go and is writing documentation now.
     blocked: bool,
     seen: u64,
+    /// The commit checked out when it started: what a checkout or pull inside the turn brought isn't its change.
+    #[serde(default)]
+    head: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -255,6 +532,9 @@ struct Waiver {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct State {
+    /// The working copy this state is about.
+    #[serde(default)]
+    path: String,
     /// Commit holding the last documented state ("" — not counting yet).
     #[serde(default)]
     base: String,
@@ -264,6 +544,9 @@ struct State {
     /// Files known to be undocumented.
     #[serde(default)]
     debt: BTreeSet<String>,
+    /// Debt files and the session that left them; one missing was changed with no author known.
+    #[serde(default)]
+    authors: BTreeMap<String, String>,
     #[serde(default)]
     sessions: BTreeMap<String, Turn>,
     #[serde(default)]
@@ -295,7 +578,27 @@ fn state_dir(data: &Path) -> PathBuf {
 }
 
 fn state_path(data: &Path, repo: &Path) -> PathBuf {
-    state_dir(data).join(format!("{}.json", short_hash(&real(repo).to_string_lossy())))
+    let name = format!("{}.json", short_hash(&real(repo).to_string_lossy()));
+    let path = state_dir(data).join("copies").join(&name);
+    let old = state_dir(data).join(&name);
+    if !path.exists() && old.is_file() {
+        let _ = fs::create_dir_all(state_dir(data).join("copies"));
+        let _ = fs::rename(&old, &path);
+    }
+    path
+}
+
+/// The working copies where a session has a turn going on (or cut off).
+fn open_turns(data: &Path, session: &str) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(state_dir(data).join("copies")) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+        .filter_map(|entry| {
+            let state: State = read_json(&entry.path());
+            state.sessions.get(session).is_some_and(|turn| turn.open).then(|| PathBuf::from(state.path)).filter(|path| path.is_dir())
+        })
+        .collect()
 }
 
 fn load_state(data: &Path, repo: &Path) -> State {
@@ -305,12 +608,13 @@ fn load_state(data: &Path, repo: &Path) -> State {
 /// Read, change and write a repository's state under a lock: hooks of several sessions run at the same time.
 fn with_state<T>(data: &Path, repo: &Path, work: impl FnOnce(&mut State) -> T) -> Result<T, String> {
     let path = state_path(data, repo);
-    fs::create_dir_all(state_dir(data)).map_err(|error| error.to_string())?;
+    fs::create_dir_all(path.parent().unwrap_or(&path)).map_err(|error| error.to_string())?;
     let lock = fs::OpenOptions::new().create(true).append(true).open(path.with_extension("lock")).map_err(|error| error.to_string())?;
     use std::os::fd::AsRawFd as _;
     // SAFETY: a lock on a file this function holds open; released when it is closed.
     unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) };
     let mut state = load_state(data, repo);
+    state.path = real(repo).to_string_lossy().into_owned();
     let result = work(&mut state);
     write_file(&path, &serde_json::to_string(&state).map_err(|error| error.to_string())?)?;
     Ok(result)
@@ -596,45 +900,7 @@ fn write_index(data: &Path, repo: &Path) {
     }
 }
 
-// ───────────────────────────── skips ─────────────────────────────
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Skip {
-    pub at: u64,
-    /// The subproject whose session gave the reason ("" — unknown).
-    #[serde(default)]
-    pub sub: String,
-    pub files: Vec<String>,
-    pub reason: String,
-}
-
-pub fn skips(folder: &Path) -> Vec<Skip> {
-    let text = fs::read_to_string(folder.join(crate::sync::DOT_PULT).join(SKIPS)).unwrap_or_default();
-    text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
-}
-
-fn record_skips(folder: &Path, added: Vec<Skip>) {
-    if added.is_empty() {
-        return;
-    }
-    let mut all = skips(folder);
-    all.extend(added);
-    let from = all.len().saturating_sub(SKIPS_KEPT);
-    let text: String = all[from..].iter().filter_map(|skip| serde_json::to_string(skip).ok()).map(|line| line + "\n").collect();
-    let _ = write_file(&folder.join(crate::sync::DOT_PULT).join(SKIPS), &text);
-}
-
-/// The subproject a session belongs to, from Pult's list of projects.
-fn subproject_of(data: &Path, session: &str) -> String {
-    let state: Value = fs::read_to_string(data.join("state.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-    state
-        .get("projects")
-        .and_then(Value::as_array)
-        .and_then(|projects| projects.iter().find(|project| project.get("session").and_then(Value::as_str) == Some(session)))
-        .and_then(|project| project.get("sub").and_then(Value::as_str))
-        .unwrap_or_default()
-        .to_string()
-}
+// ───────────────────────────── reasons and paths ─────────────────────────────
 
 /// A reason has to say why the reader's knowledge doesn't change.
 fn weak_reason(reason: &str) -> bool {
@@ -642,46 +908,6 @@ fn weak_reason(reason: &str) -> bool {
     let words: Vec<&str> = plain.split_whitespace().collect();
     let empty = ["small change", "minor change", "not needed", "no docs needed", "no documentation needed", "will document later", "documentation not needed"];
     words.len() < 4 || reason.trim().chars().count() < 20 || empty.contains(&words.join(" ").as_str())
-}
-
-// ───────────────────────────── where a session works ─────────────────────────────
-
-/// The project with documentation mode that `cwd` belongs to, searched upwards, never above the home folder.
-pub fn project_of(cwd: &Path) -> Option<(PathBuf, Config)> {
-    let home = dirs::home_dir().unwrap_or_default();
-    let mut dir = Some(cwd);
-    while let Some(current) = dir {
-        if config_path(current).is_file() {
-            let config = config(current);
-            return config.enabled.then(|| (current.to_path_buf(), config));
-        }
-        if current == home {
-            break;
-        }
-        dir = current.parent();
-    }
-    None
-}
-
-/// The git directory shared by a repository and its worktrees.
-fn common_dir(repo: &Path) -> Option<PathBuf> {
-    git(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok().map(|path| real(Path::new(&path)))
-}
-
-/// The working copies a session in `cwd` has to keep documented: every repository of the project, each as the
-/// copy the session works in (its main checkout, or the worktree `cwd` is in).
-fn working_copies(folder: &Path, config: &Config, cwd: &Path) -> Vec<PathBuf> {
-    let mut copies: Vec<PathBuf> = config.repos.iter().map(|relative| repo_path(folder, relative)).filter(|repo| repo.join(".git").exists()).collect();
-    if let Ok(top) = git(cwd, &["rev-parse", "--show-toplevel"]) {
-        let top = real(Path::new(&top));
-        if !copies.iter().any(|repo| real(repo) == top)
-            && let Some(common) = common_dir(&top)
-            && let Some(index) = copies.iter().position(|repo| common_dir(repo).as_ref() == Some(&common))
-        {
-            copies[index] = top;
-        }
-    }
-    copies
 }
 
 /// `path` relative to a working copy, if it is inside it.
@@ -694,14 +920,6 @@ fn inside(repo: &Path, path: &Path) -> Option<String> {
     Some(relative.to_string_lossy().into_owned())
 }
 
-/// How a repository is called in messages: its place in the project folder.
-fn repo_name(folder: &Path, repo: &Path) -> String {
-    match repo.strip_prefix(folder) {
-        Ok(relative) if relative.as_os_str().is_empty() => folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
-        Ok(relative) => relative.to_string_lossy().into_owned(),
-        Err(_) => repo.display().to_string(),
-    }
-}
 
 // ───────────────────────────── the hooks ─────────────────────────────
 
@@ -726,35 +944,50 @@ fn how_to_skip(exe: &Path) -> String {
     )
 }
 
-/// What a session is told when it starts, resumes, or is cleared or compacted.
-fn introduction(data: &Path, folder: &Path, copies: &[PathBuf], exe: &Path) -> String {
-    let names: Vec<String> = copies.iter().map(|repo| format!("{} ({})", repo_name(folder, repo), repo.display())).collect();
-    let mut text = format!(
-        "Documentation mode is on for this project. Every change in these repositories must be documented before you \
-         finish your answer, following the standard below. A check runs when you stop.\nRepositories: {}.\n{}\n\n{}",
+/// The project (and subproject) a session belongs to, from Pult's list of projects: "Shop › Payments".
+fn project_title(data: &Path, session: &str) -> String {
+    let state: Value = read_json(&data.join("state.json"));
+    let Some(project) = state
+        .get("projects")
+        .and_then(Value::as_array)
+        .and_then(|projects| projects.iter().find(|project| project.get("session").and_then(Value::as_str) == Some(session)))
+    else {
+        return String::new();
+    };
+    let folder = project.get("path").and_then(Value::as_str).and_then(|path| Path::new(path).file_name()).map(|name| name.to_string_lossy().into_owned());
+    let sub = project.get("sub").and_then(Value::as_str).filter(|sub| !sub.is_empty());
+    match (folder, sub) {
+        (Some(folder), Some(sub)) => format!("{folder} › {sub}"),
+        (Some(folder), None) => folder,
+        _ => String::new(),
+    }
+}
+
+/// What a session is told once about the repositories under the mode it works in.
+fn introduction(tops: &[PathBuf], exe: &Path) -> String {
+    let names: Vec<String> = tops.iter().map(|top| format!("{} ({})", repo_name(top), top.display())).collect();
+    format!(
+        "Documentation mode is on for these repositories: {}. Every change in them must be documented before you \
+         finish your answer, following the standard below. A check runs when you stop. Other repositories are not \
+         checked.\n{}\n\n{}",
         names.join("; "),
         how_to_skip(exe),
         standard::TEXT
-    );
-    let owed = owed(data, folder, copies);
-    if !owed.is_empty() {
-        text.push_str(&format!("\n\n{owed}"));
-    }
-    text
+    )
 }
 
-/// Debt known from before, for a session to hear about.
-fn owed(data: &Path, folder: &Path, copies: &[PathBuf]) -> String {
+/// Debt known from before in some working copies, for a session to hear about.
+fn owed(data: &Path, tops: &[PathBuf]) -> String {
     let mut lines = Vec::new();
-    for repo in copies {
-        let state = load_state(data, repo);
+    for top in tops {
+        let state = load_state(data, top);
         if state.debt.is_empty() {
             continue;
         }
         let files: Vec<&str> = state.debt.iter().take(10).map(String::as_str).collect();
         let more = state.debt.len().saturating_sub(files.len());
         let more = if more > 0 { format!(" and {more} more") } else { String::new() };
-        lines.push(format!("{}: {}{more}", repo_name(folder, repo), files.join(", ")));
+        lines.push(format!("{} ({}): {}{more}", repo_name(top), top.display(), files.join(", ")));
     }
     if lines.is_empty() {
         String::new()
@@ -763,10 +996,41 @@ fn owed(data: &Path, folder: &Path, copies: &[PathBuf]) -> String {
     }
 }
 
-/// A turn starts. With no other turn going on, what changed since the last event wasn't made by a session and is
-/// taken into the base; debt stays debt.
+/// Remember that a session was told about some repositories; `None` forgets the session. Returns the repositories
+/// it had not heard about yet.
+fn introduce(data: &Path, session: &str, ids: Option<&[String]>) -> Vec<String> {
+    let path = state_dir(data).join(INTRODUCED);
+    locked(&path.with_extension("lock"), || {
+        let mut all: BTreeMap<String, BTreeSet<String>> = read_json(&path);
+        let fresh = match ids {
+            None => {
+                all.remove(session);
+                Vec::new()
+            }
+            Some(ids) => {
+                let known = all.entry(session.to_string()).or_default();
+                ids.iter().filter(|id| known.insert((*id).clone())).cloned().collect()
+            }
+        };
+        // Sessions don't live for months.
+        if all.len() > 500 {
+            let extra = all.len() - 500;
+            let old: Vec<String> = all.keys().take(extra).cloned().collect();
+            for key in old {
+                all.remove(&key);
+            }
+        }
+        let _ = write_file(&path, &serde_json::to_string(&all).unwrap_or_default());
+        fresh
+    })
+    .unwrap_or_default()
+}
+
+/// A turn starts in a working copy. With no other turn going on, what changed since the last event wasn't made by a
+/// session and is taken into the base; debt stays debt.
 fn begin_turn(data: &Path, repo: &Path, session: &str, at: u64) -> Result<(), Broken> {
     let tree = snapshot(data, repo)?;
+    let head = git(repo, &["rev-parse", "HEAD"]).unwrap_or_default();
     with_state(data, repo, |state| -> Result<(), Broken> {
         if state.base.is_empty() || git(repo, &["cat-file", "-e", &state.base]).is_err() {
             state.start_from(repo, &tree);
@@ -783,7 +1047,7 @@ fn begin_turn(data: &Path, repo: &Path, session: &str, at: u64) -> Result<(), Br
         let turn = state.sessions.entry(session.to_string()).or_default();
         // A turn that was cut off goes on: what it changed stays its own.
         if !turn.open {
-            *turn = Turn { start: tree.clone(), ..Turn::default() };
+            *turn = Turn { start: tree.clone(), head: head.clone(), ..Turn::default() };
         }
         turn.open = true;
         turn.blocks = 0;
@@ -793,6 +1057,234 @@ fn begin_turn(data: &Path, repo: &Path, session: &str, at: u64) -> Result<(), Br
         state.sessions.retain(|_, turn| at.saturating_sub(turn.seen) < 7 * 86400);
         Ok(())
     })?
+}
+
+/// What a turn still has to do in one working copy — its own undocumented files and faults.
+struct Owes {
+    pending: Vec<(String, Pending)>,
+    faults: Vec<(String, Fault)>,
+}
+
+/// The end of a turn (or of a session) in one working copy: check, move the base, keep the debt.
+fn end_turn(data: &Path, id: &str, repo: &Path, session: &str, may_block: bool, at: u64) -> Result<Owes, Broken> {
+    write_index(data, repo);
+    let tree = snapshot(data, repo)?;
+    let head = git(repo, &["rev-parse", "HEAD"]).unwrap_or_default();
+    let title = project_title(data, session);
+    let (owes, skipped) = with_state(data, repo, |state| -> Result<(Owes, Vec<Skip>), Broken> {
+        if state.base.is_empty() || git(repo, &["cat-file", "-e", &state.base]).is_err() {
+            state.start_from(repo, &tree);
+        }
+        let turn = state.sessions.get(session).cloned().unwrap_or_default();
+        // A checkout, pull or rebase inside the turn: the files exactly as the new commit has them came with it.
+        let mut brought = BTreeSet::new();
+        if !turn.head.is_empty() && !head.is_empty() && turn.head != head {
+            let moved: BTreeMap<String, String> = diff(repo, &turn.head, &head)?.into_iter().map(|change| (change.path, change.new)).collect();
+            let came: Vec<Change> = diff(repo, &state.base, &tree)?.into_iter().filter(|change| moved.get(&change.path) == Some(&change.new)).collect();
+            if !came.is_empty() {
+                absorb(data, repo, state, &came)?;
+                brought.extend(came.into_iter().map(|change| change.path));
+            }
+        }
+        let report = examine(repo, &state.base, &tree, &state.waivers, &BTreeMap::new())?;
+        // The turn's own files: what its tools wrote, and — when no other turn runs — everything that changed since
+        // it started (shell commands, generators). With several turns at once such a change has no author.
+        let mut own = turn.tools.clone();
+        if !turn.start.is_empty() && !state.running(session, at) {
+            own.extend(diff(repo, &turn.start, &tree)?.into_iter().map(|change| change.path));
+        }
+        for (other_id, other) in &state.sessions {
+            if other_id != session && other.open {
+                own.retain(|path| !other.tools.contains(path) || turn.tools.contains(path));
+            }
+        }
+        own.retain(|path| !brought.contains(path));
+        let owes = Owes {
+            pending: report.pending.iter().filter(|(path, _)| own.contains(*path)).map(|(path, why)| (path.clone(), why.clone())).collect(),
+            faults: own_faults(&report, &own).into_iter().cloned().collect(),
+        };
+        let skipped = report
+            .waived
+            .iter()
+            .map(|(reason, files)| Skip { at, sub: title.clone(), files: files.keys().cloned().collect(), reason: reason.clone() })
+            .collect();
+        advance(data, repo, state, &tree, &report)?;
+        state.debt = report.pending.keys().cloned().collect();
+        for path in owes.pending.iter().map(|(path, _)| path) {
+            state.authors.insert(path.clone(), session.to_string());
+        }
+        let debt = state.debt.clone();
+        state.authors.retain(|path, _| debt.contains(path));
+        state.last_seen = tree.clone();
+        let wants_more = may_block && turn.blocks < BLOCKS && !(owes.pending.is_empty() && owes.faults.is_empty());
+        if let Some(turn) = state.sessions.get_mut(session) {
+            turn.seen = at;
+            turn.blocked = wants_more;
+            turn.blocks += u32::from(wants_more);
+            turn.open = wants_more;
+            turn.head = head.clone();
+        }
+        let owes = if wants_more { owes } else { Owes { pending: Vec::new(), faults: Vec::new() } };
+        Ok((owes, skipped))
+    })??;
+    add_skips(data, id, skipped);
+    Ok(owes)
+}
+
+/// The working copies under the mode that a session in `cwd` works in from the start: the one `cwd` is in, and
+/// those inside `cwd` (a session in a folder of several repositories).
+fn tops_of_folder(data: &Path, registry: &Registry, cwd: &Path) -> Vec<(String, PathBuf)> {
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    if let Some(top) = top_of(cwd)
+        && let Some(id) = active(data, registry, &top)
+    {
+        found.push((id, top));
+    }
+    let cwd = real(cwd);
+    for (id, entry) in &registry.repos {
+        if !entry.on {
+            continue;
+        }
+        for top in local_tops(data, id) {
+            if top.starts_with(&cwd) && !found.iter().any(|(_, known)| *known == top) && active(data, registry, &top).is_some() {
+                found.push((id.clone(), top));
+            }
+        }
+    }
+    found
+}
+
+/// The file a tool call is about, or for a shell command the folder it runs in.
+fn tool_target(event: &Value, cwd: &Path) -> Option<PathBuf> {
+    let tool = event.get("tool_name").and_then(Value::as_str).unwrap_or_default();
+    let input = event.get("tool_input");
+    match tool {
+        "Bash" => Some(cwd.to_path_buf()),
+        _ => input
+            .and_then(|input| input.get("file_path").or_else(|| input.get("notebook_path")))
+            .and_then(Value::as_str)
+            .map(|file| if Path::new(file).is_absolute() { PathBuf::from(file) } else { cwd.join(file) }),
+    }
+}
+
+/// The answer to one hook event: what Claude Code should read on stdout, if anything.
+fn handle(data: &Path, event: &Value, exe: &Path, at: u64) -> Option<Value> {
+    let name = event.get("hook_event_name").and_then(Value::as_str)?;
+    let session = event.get("session_id").and_then(Value::as_str)?;
+    let cwd = event.get("cwd").and_then(Value::as_str).map(PathBuf::from)?;
+    let registry = registry(data);
+    let context = |text: String| json!({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}});
+    if !registry.any_on() {
+        return None;
+    }
+    match name {
+        "SessionStart" => {
+            introduce(data, session, None);
+            let tops = tops_of_folder(data, &registry, &cwd);
+            if tops.is_empty() {
+                return None;
+            }
+            let ids: Vec<String> = tops.iter().map(|(id, _)| id.clone()).collect();
+            introduce(data, session, Some(&ids));
+            let tops: Vec<PathBuf> = tops.into_iter().map(|(_, top)| top).collect();
+            let mut text = introduction(&tops, exe);
+            let debt = owed(data, &tops);
+            if !debt.is_empty() {
+                text.push_str(&format!("\n\n{debt}"));
+            }
+            Some(context(text))
+        }
+        "UserPromptSubmit" => {
+            let mut tops: Vec<PathBuf> = Vec::new();
+            if let Some(top) = top_of(&cwd)
+                && active(data, &registry, &top).is_some()
+            {
+                let _ = begin_turn(data, &top, session, at);
+                tops.push(top);
+            }
+            for top in open_turns(data, session) {
+                if !tops.contains(&top) {
+                    let _ = begin_turn(data, &top, session, at);
+                    tops.push(top);
+                }
+            }
+            let debt = owed(data, &tops);
+            (!debt.is_empty()).then(|| context(debt))
+        }
+        "PreToolUse" => {
+            // A working copy first touched now joins the turn before the tool changes it.
+            let top = top_of(&tool_target(event, &cwd)?)?;
+            active(data, &registry, &top)?;
+            if !load_state(data, &top).sessions.get(session).is_some_and(|turn| turn.open) {
+                let _ = begin_turn(data, &top, session, at);
+            }
+            None
+        }
+        "PostToolUse" => {
+            let file = tool_target(event, &cwd).filter(|_| event.get("tool_name").and_then(Value::as_str) != Some("Bash"))?;
+            let top = top_of(&file)?;
+            let id = active(data, &registry, &top)?;
+            if !load_state(data, &top).sessions.get(session).is_some_and(|turn| turn.open) {
+                let _ = begin_turn(data, &top, session, at);
+            }
+            if let Some(relative) = inside(&top, &file) {
+                let _ = with_state(data, &top, |state| {
+                    if let Some(turn) = state.sessions.get_mut(session) {
+                        turn.tools.insert(relative);
+                        turn.seen = at;
+                    }
+                });
+            }
+            // The first edit in a repository the session wasn't told about: now it hears the standard.
+            (!introduce(data, session, Some(&[id])).is_empty()).then(|| context(introduction(&[top], exe)))
+        }
+        "Stop" => {
+            let mut lines = Vec::new();
+            for top in open_turns(data, session) {
+                let Some(id) = active(data, &registry, &top) else { continue };
+                let Ok(owes) = end_turn(data, &id, &top, session, true, at) else { continue };
+                if owes.pending.is_empty() && owes.faults.is_empty() {
+                    continue;
+                }
+                lines.push(format!("Repository {} ({}):", repo_name(&top), top.display()));
+                listed(&mut lines, &owes.pending.iter().map(|(path, why)| (path, why)).collect::<Vec<_>>());
+                for (path, fault) in &owes.faults {
+                    lines.push(format!("- {path}: {}", fault.describe()));
+                }
+            }
+            if lines.is_empty() {
+                return None;
+            }
+            let reason = format!(
+                "Documentation check: your changes are not documented yet. Fix this before you finish.\n{}\n{}",
+                lines.join("\n"),
+                how_to_skip(exe)
+            );
+            Some(json!({"decision": "block", "reason": reason}))
+        }
+        "SessionEnd" => {
+            for top in open_turns(data, session) {
+                if let Some(id) = active(data, &registry, &top) {
+                    // Cut off: what it left undocumented is recorded as debt.
+                    let _ = end_turn(data, &id, &top, session, false, at);
+                }
+            }
+            introduce(data, session, None);
+            None
+        }
+        _ => None,
+    }
+}
+
+/// `pult docs hook`.
+fn hook() {
+    let mut input = String::new();
+    let _ = std::io::stdin().read_to_string(&mut input);
+    let Ok(event) = serde_json::from_str::<Value>(&input) else { return };
+    let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
+    if let Some(answer) = handle(&crate::journal::data_dir(), &event, &exe, now()) {
+        println!("{answer}");
+    }
 }
 
 /// Set the base's version of some files to their new one.
@@ -819,151 +1311,15 @@ fn absorb(data: &Path, repo: &Path, state: &mut State, changes: &[Change]) -> Re
     Ok(())
 }
 
-/// The end of a turn (or of a session) in one working copy: check, move the base, keep the debt. Returns what this
-/// turn still has to do — its own undocumented files and faults.
-struct Owes {
-    pending: Vec<(String, Pending)>,
-    faults: Vec<(String, Fault)>,
-}
-
-fn end_turn(data: &Path, folder: &Path, repo: &Path, session: &str, may_block: bool, at: u64) -> Result<Owes, Broken> {
-    write_index(data, repo);
-    let tree = snapshot(data, repo)?;
-    let sub = subproject_of(data, session);
-    let name = repo_name(folder, repo);
-    let (owes, skipped) = with_state(data, repo, |state| -> Result<(Owes, Vec<Skip>), Broken> {
-        if state.base.is_empty() || git(repo, &["cat-file", "-e", &state.base]).is_err() {
-            state.start_from(repo, &tree);
-        }
-        let report = examine(repo, &state.base, &tree, &state.waivers, &BTreeMap::new())?;
-        let turn = state.sessions.get(session).cloned().unwrap_or_default();
-        // The turn's own files: what its tools wrote, and — when no other turn runs — everything that changed since
-        // it started (shell commands, generators). With several turns at once such a change has no author.
-        let mut own = turn.tools.clone();
-        if !turn.start.is_empty() && !state.running(session, at) {
-            own.extend(diff(repo, &turn.start, &tree)?.into_iter().map(|change| change.path));
-        }
-        for (id, other) in &state.sessions {
-            if id != session && other.open {
-                own.retain(|path| !other.tools.contains(path) || turn.tools.contains(path));
-            }
-        }
-        let owes = Owes {
-            pending: report.pending.iter().filter(|(path, _)| own.contains(*path)).map(|(path, why)| (path.clone(), why.clone())).collect(),
-            faults: own_faults(&report, &own).into_iter().cloned().collect(),
-        };
-        let skipped = report
-            .waived
-            .iter()
-            .map(|(reason, files)| Skip {
-                at,
-                sub: sub.clone(),
-                files: files.keys().map(|path| if name.is_empty() { path.clone() } else { format!("{name}/{path}") }).collect(),
-                reason: reason.clone(),
-            })
-            .collect();
-        advance(data, repo, state, &tree, &report)?;
-        state.debt = report.pending.keys().cloned().collect();
-        state.last_seen = tree.clone();
-        let wants_more = may_block && turn.blocks < BLOCKS && !(owes.pending.is_empty() && owes.faults.is_empty());
-        if let Some(turn) = state.sessions.get_mut(session) {
-            turn.seen = at;
-            turn.blocked = wants_more;
-            turn.blocks += u32::from(wants_more);
-            turn.open = wants_more;
-        }
-        let owes = if wants_more { owes } else { Owes { pending: Vec::new(), faults: Vec::new() } };
-        Ok((owes, skipped))
-    })??;
-    record_skips(folder, skipped);
-    Ok(owes)
-}
-
-/// The answer to one hook event: what Claude Code should read on stdout, if anything.
-fn handle(data: &Path, event: &Value, exe: &Path, at: u64) -> Option<Value> {
-    let name = event.get("hook_event_name").and_then(Value::as_str)?;
-    let session = event.get("session_id").and_then(Value::as_str)?;
-    let cwd = event.get("cwd").and_then(Value::as_str).map(PathBuf::from)?;
-    let (folder, config) = project_of(&cwd)?;
-    let copies = working_copies(&folder, &config, &cwd);
-    let context = |text: String| json!({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}});
-    match name {
-        "SessionStart" => Some(context(introduction(data, &folder, &copies, exe))),
-        "UserPromptSubmit" => {
-            for repo in &copies {
-                let _ = begin_turn(data, repo, session, at);
-            }
-            let owed = owed(data, &folder, &copies);
-            (!owed.is_empty()).then(|| context(owed))
-        }
-        "PostToolUse" => {
-            let input = event.get("tool_input")?;
-            let file = input.get("file_path").or_else(|| input.get("notebook_path")).and_then(Value::as_str)?;
-            for repo in &copies {
-                if let Some(relative) = inside(repo, Path::new(file)) {
-                    let _ = with_state(data, repo, |state| {
-                        if let Some(turn) = state.sessions.get_mut(session) {
-                            turn.tools.insert(relative);
-                            turn.seen = at;
-                        }
-                    });
-                }
-            }
-            None
-        }
-        "Stop" => {
-            let mut lines = Vec::new();
-            for repo in &copies {
-                let Ok(owes) = end_turn(data, &folder, repo, session, true, at) else { continue };
-                if owes.pending.is_empty() && owes.faults.is_empty() {
-                    continue;
-                }
-                lines.push(format!("Repository {} ({}):", repo_name(&folder, repo), repo.display()));
-                listed(&mut lines, &owes.pending.iter().map(|(path, why)| (path, why)).collect::<Vec<_>>());
-                for (path, fault) in &owes.faults {
-                    lines.push(format!("- {path}: {}", fault.describe()));
-                }
-            }
-            if lines.is_empty() {
-                return None;
-            }
-            let reason = format!(
-                "Documentation check: your changes are not documented yet. Fix this before you finish.\n{}\n{}",
-                lines.join("\n"),
-                how_to_skip(exe)
-            );
-            Some(json!({"decision": "block", "reason": reason}))
-        }
-        "SessionEnd" => {
-            for repo in &copies {
-                let open = load_state(data, repo).sessions.get(session).is_some_and(|turn| turn.open);
-                if open {
-                    // Cut off: what it left undocumented is recorded as debt.
-                    let _ = end_turn(data, &folder, repo, session, false, at);
-                }
-            }
-            None
-        }
-        _ => None,
-    }
-}
-
-/// `pult docs hook`.
-fn hook() {
-    let mut input = String::new();
-    let _ = std::io::stdin().read_to_string(&mut input);
-    let Ok(event) = serde_json::from_str::<Value>(&input) else { return };
-    let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
-    if let Some(answer) = handle(&crate::journal::data_dir(), &event, &exe, now()) {
-        println!("{answer}");
-    }
-}
-
 // ───────────────────────────── a reason instead of documentation ─────────────────────────────
 
-/// Record a reason for some files. `files` — paths relative to `dir`, to a repository of the project, or absolute.
+/// The working copies under the mode a folder means: the one it is in, and those inside it.
+fn tops_for(data: &Path, dir: &Path) -> Vec<PathBuf> {
+    tops_of_folder(data, &registry(data), dir).into_iter().map(|(_, top)| top).collect()
+}
+
+/// Record a reason for some changed files. `files` — absolute, or relative to `dir` or to a repository's top.
 pub fn skip(data: &Path, dir: &Path, files: &[String], reason: &str) -> Result<String, String> {
-    let (folder, config) = project_of(dir).ok_or("Documentation mode is not on for this folder.")?;
     if weak_reason(reason) {
         return Err("The reason doesn't say why a reader's knowledge doesn't change. Examples: \"Formatting only, no change \
                     in behavior.\" or \"Renamed a private function; no page names it.\""
@@ -972,70 +1328,77 @@ pub fn skip(data: &Path, dir: &Path, files: &[String], reason: &str) -> Result<S
     if files.is_empty() {
         return Err("Name the files the reason is for.".into());
     }
-    let copies = working_copies(&folder, &config, dir);
+    let registry = registry(data);
+    let mut candidates = tops_for(data, dir);
     let mut accepted: BTreeMap<PathBuf, BTreeMap<String, String>> = BTreeMap::new();
     let mut unknown = Vec::new();
     let mut trees: BTreeMap<PathBuf, (BTreeMap<String, String>, BTreeSet<String>)> = BTreeMap::new();
-    for repo in &copies {
-        let tree = snapshot(data, repo)?;
-        let state = load_state(data, repo);
-        let changed = if state.base.is_empty() {
-            BTreeSet::new()
-        } else {
-            diff(repo, &state.base, &tree)?.into_iter().map(|change| change.path).collect()
-        };
-        trees.insert(repo.clone(), (files_of(repo, &tree)?, changed));
-    }
     for file in files {
-        let found = copies.iter().find_map(|repo| {
-            let (all, changed) = &trees[repo];
-            let given = Path::new(file);
-            let candidates = [
-                given.is_absolute().then(|| inside(repo, given)).flatten(),
-                (!given.is_absolute()).then(|| inside(repo, &dir.join(given))).flatten(),
-                Some(file.clone()),
-                file.strip_prefix(&format!("{}/", repo_name(&folder, repo))).map(str::to_string),
-            ];
-            candidates.into_iter().flatten().find(|path| changed.contains(path)).map(|path| {
+        let given = Path::new(file);
+        let absolute = if given.is_absolute() { given.to_path_buf() } else { dir.join(given) };
+        if let Some(top) = top_of(&absolute)
+            && active(data, &registry, &top).is_some()
+            && !candidates.contains(&top)
+        {
+            candidates.push(top);
+        }
+        let found = candidates.iter().find_map(|top| {
+            if !trees.contains_key(top) {
+                let tree = snapshot(data, top).ok()?;
+                let state = load_state(data, top);
+                let changed = if state.base.is_empty() {
+                    BTreeSet::new()
+                } else {
+                    diff(top, &state.base, &tree).ok()?.into_iter().map(|change| change.path).collect()
+                };
+                trees.insert(top.clone(), (files_of(top, &tree).ok()?, changed));
+            }
+            let (all, changed) = &trees[top];
+            let paths = [inside(top, &absolute), Some(file.clone()), file.strip_prefix(&format!("{}/", repo_name(top))).map(str::to_string)];
+            paths.into_iter().flatten().find(|path| changed.contains(path)).map(|path| {
                 let blob = all.get(&path).cloned().unwrap_or_else(|| GONE.to_string());
-                (repo.clone(), path, blob)
+                (top.clone(), path, blob)
             })
         });
         match found {
-            Some((repo, path, blob)) => {
-                accepted.entry(repo).or_default().insert(path, blob);
+            Some((top, path, blob)) => {
+                accepted.entry(top).or_default().insert(path, blob);
             }
             None => unknown.push(file.clone()),
         }
     }
     if !unknown.is_empty() {
-        return Err(format!("Not among the changed files, nothing was recorded: {}", unknown.join(", ")));
+        return Err(format!("Not among the changed files of a repository with documentation mode, nothing was recorded: {}", unknown.join(", ")));
     }
     let count: usize = accepted.values().map(BTreeMap::len).sum();
-    for (repo, files) in accepted {
-        with_state(data, &repo, |state| state.waivers.push(Waiver { files, reason: reason.trim().to_string() }))?;
+    for (top, files) in accepted {
+        with_state(data, &top, |state| state.waivers.push(Waiver { files, reason: reason.trim().to_string() }))?;
     }
     Ok(format!("Recorded the reason for {count} file(s). The owner can read it."))
 }
 
 /// What is undocumented right now, for a session that asks.
 pub fn describe_status(data: &Path, dir: &Path) -> Result<String, String> {
-    let (folder, config) = project_of(dir).ok_or("Documentation mode is not on for this folder.")?;
+    let tops = tops_for(data, dir);
+    if tops.is_empty() {
+        return Err("Documentation mode is not on for a repository in this folder.".into());
+    }
     let mut lines = Vec::new();
-    for repo in working_copies(&folder, &config, dir) {
-        let state = load_state(data, &repo);
-        let tree = snapshot(data, &repo)?;
+    for top in tops {
+        let state = load_state(data, &top);
+        let tree = snapshot(data, &top)?;
         let base = if state.base.is_empty() { tree.clone() } else { state.base.clone() };
-        match examine(&repo, &base, &tree, &state.waivers, &BTreeMap::new()) {
+        let name = repo_name(&top);
+        match examine(&top, &base, &tree, &state.waivers, &BTreeMap::new()) {
             Ok(report) => {
-                lines.push(format!("Repository {}: {} undocumented, {} faults of form.", repo_name(&folder, &repo), report.pending.len(), report.faults.len()));
+                lines.push(format!("Repository {name} ({}): {} undocumented, {} faults of form.", top.display(), report.pending.len(), report.faults.len()));
                 listed(&mut lines, &report.pending.iter().collect::<Vec<_>>());
                 for (path, fault) in &report.faults {
                     lines.push(format!("- {path}: {}", fault.describe()));
                 }
             }
-            Err(Broken::Settings(error)) => lines.push(format!("Repository {}: {} can't be read: {error:?}", repo_name(&folder, &repo), standard::SETTINGS_FILE)),
-            Err(Broken::Git(error)) => lines.push(format!("Repository {}: git failed: {error}", repo_name(&folder, &repo))),
+            Err(Broken::Settings(error)) => lines.push(format!("Repository {name}: {} can't be read: {error:?}", standard::SETTINGS_FILE)),
+            Err(Broken::Git(error)) => lines.push(format!("Repository {name}: git failed: {error}")),
         }
     }
     Ok(lines.join("\n"))
@@ -1045,6 +1408,9 @@ pub fn describe_status(data: &Path, dir: &Path) -> Result<String, String> {
 
 /// Check what is about to be committed. `Ok` with an empty list — the commit may go through.
 fn check_staged(data: &Path, repo: &Path) -> Result<Vec<String>, String> {
+    if active(data, &registry(data), repo).is_none() {
+        return Ok(Vec::new());
+    }
     // `write-tree` reads the index git is committing from (`GIT_INDEX_FILE` is set for a hook).
     let tree = git(repo, &["write-tree"])?;
     let head = git(repo, &["rev-parse", "--verify", "-q", "HEAD^{tree}"]).or_else(|_| git(repo, &["hash-object", "-t", "tree", "/dev/null"]))?;
@@ -1063,46 +1429,94 @@ fn check_staged(data: &Path, repo: &Path) -> Result<Vec<String>, String> {
     Ok(lines)
 }
 
+// ───────────────────────────── carried with "Continue here" ─────────────────────────────
+
+/// A working copy's documented state and debt, to go with its code to another computer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Carried {
+    /// Commit of the documented state.
+    pub base: String,
+    pub debt: Vec<String>,
+}
+
+/// What goes with a working copy's code, if its repository is under the mode and something is owed.
+pub fn carried(data: &Path, top: &Path) -> Option<Carried> {
+    active(data, &registry(data), top)?;
+    let state = load_state(data, top);
+    (!state.base.is_empty() && !state.debt.is_empty()).then(|| Carried { base: state.base, debt: state.debt.into_iter().collect() })
+}
+
+/// The code of a working copy came from another computer: take over its documented state and debt, so the
+/// changes that arrived undocumented stay owed instead of passing as "made between turns".
+pub fn adopt(data: &Path, top: &Path, carried: &Carried) -> Result<(), String> {
+    git(top, &["cat-file", "-e", &format!("{}^{{commit}}", carried.base)])?;
+    let base_tree = git(top, &["rev-parse", &format!("{}^{{tree}}", carried.base)])?;
+    let tree = snapshot(data, top)?;
+    with_state(data, top, |state| -> Result<(), String> {
+        state.base = keep(top, &base_tree)?;
+        state.debt = carried.debt.iter().cloned().collect();
+        state.last_seen = tree;
+        state.sessions.clear();
+        Ok(())
+    })?
+}
+
 // ───────────────────────────── what Pult shows ─────────────────────────────
 
-/// One repository as the project's card shows it.
+/// One working copy as the card shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepoStatus {
+    pub id: Option<String>,
     pub name: String,
     pub path: PathBuf,
+    /// Its repository is in the list as on.
+    pub on: bool,
+    /// On, but `docs/.docs.toml` hasn't reached this copy yet (a pull is missing): nothing is checked.
+    pub waiting_pull: bool,
     pub debt: Vec<String>,
-    /// Faults of form, "file — what".
+    /// Debt files changed while another turn ran too: no session can be named as their author.
+    pub unattributed: BTreeSet<String>,
     pub faults: Vec<(String, Fault)>,
+    pub skips: usize,
+    /// `docs/` has pages besides the index.
     pub has_pages: bool,
+    /// Pult's commit check is in this working copy.
+    pub commit_check: bool,
     /// A turn is going on in it.
     pub busy: bool,
     /// A turn wasn't let go and is writing documentation.
-    pub writing: Option<String>,
+    pub writing: bool,
     pub broken: Option<Broken>,
 }
 
-fn repo_status(data: &Path, folder: &Path, repo: &Path, at: u64) -> RepoStatus {
-    let state = load_state(data, repo);
-    let mut status = RepoStatus {
-        name: repo_name(folder, repo),
-        path: repo.to_path_buf(),
-        busy: state.any_running(at),
-        ..RepoStatus::default()
-    };
-    let writing = state.sessions.values().any(|turn| turn.open && turn.blocked && at.saturating_sub(turn.seen) < STALE);
-    let examined = snapshot(data, repo).map_err(Broken::Git).and_then(|tree| {
-        let files = files_of(repo, &tree)?;
-        status.has_pages = files.keys().any(|path| standard::is_page(path));
+/// Look at one working copy (runs git: off the window's thread).
+pub fn repo_status(data: &Path, registry: &Registry, top: &Path) -> RepoStatus {
+    let at = now();
+    let id = id_of(data, top);
+    let on = id.as_deref().is_some_and(|id| registry.is_on(id));
+    let mut status = RepoStatus { name: repo_name(top), path: top.to_path_buf(), on, id: id.clone(), ..RepoStatus::default() };
+    if !on {
+        return status;
+    }
+    if !top.join(standard::SETTINGS_FILE).is_file() {
+        status.waiting_pull = true;
+        return status;
+    }
+    status.skips = id.as_deref().and_then(|id| registry.skips.get(id)).map_or(0, Vec::len);
+    status.has_pages = has_pages(&top.join("docs"));
+    status.commit_check = commit_check(top);
+    let state = load_state(data, top);
+    status.busy = state.any_running(at);
+    status.writing = state.sessions.values().any(|turn| turn.open && turn.blocked && at.saturating_sub(turn.seen) < STALE);
+    let examined = snapshot(data, top).map_err(Broken::Git).and_then(|tree| {
         let base = if state.base.is_empty() { tree.clone() } else { state.base.clone() };
-        examine(repo, &base, &tree, &state.waivers, &BTreeMap::new())
+        examine(top, &base, &tree, &state.waivers, &BTreeMap::new())
     });
     match examined {
         Ok(report) => {
             // Debt is what the hooks recorded and is still undocumented: changes made by hand aren't debt.
             status.debt = report.pending.keys().filter(|path| state.debt.contains(*path)).cloned().collect();
-            if writing {
-                status.writing = report.pending.keys().next().cloned().or_else(|| Some(String::new()));
-            }
+            status.unattributed = status.debt.iter().filter(|path| !state.authors.contains_key(*path)).cloned().collect();
             status.faults = report.faults;
         }
         Err(broken) => status.broken = Some(broken),
@@ -1110,45 +1524,105 @@ fn repo_status(data: &Path, folder: &Path, repo: &Path, at: u64) -> RepoStatus {
     status
 }
 
-/// Every working copy of the project's repositories that has something to say: the main checkouts, and worktrees
-/// where debt was left.
-pub fn status(data: &Path, folder: &Path) -> Vec<RepoStatus> {
-    let config = config(folder);
-    let at = now();
-    let mut all = Vec::new();
-    for relative in &config.repos {
-        let repo = repo_path(folder, relative);
-        if !repo.join(".git").exists() {
-            continue;
+/// Whether a `docs/` folder holds a page (a Markdown file other than the index), a few folders deep.
+fn has_pages(dir: &Path) -> bool {
+    fn walk(dir: &Path, top: bool, depth: u32) -> bool {
+        let Ok(entries) = fs::read_dir(dir) else { return false };
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                depth > 0 && walk(&path, false, depth - 1)
+            } else {
+                path.extension().is_some_and(|ext| ext == "md") && !(top && path.file_name().is_some_and(|name| name == "README.md"))
+            }
+        })
+    }
+    walk(dir, true, 3)
+}
+
+/// `docs/` has Markdown files but no settings of the standard: pages written before the mode.
+pub fn docs_without_settings(top: &Path) -> bool {
+    !top.join(standard::SETTINGS_FILE).exists() && has_pages(&top.join("docs"))
+}
+
+/// Which working copies a session changed, read from its transcript bit by bit: edits by Claude Code's tools,
+/// counted per working copy.
+#[derive(Clone, Debug, Default)]
+pub struct Scan {
+    /// Bytes of the transcript already read.
+    pub offset: u64,
+    pub counts: BTreeMap<PathBuf, u64>,
+    /// Folder → its working copy (`None` — not in git), so git is asked once per folder.
+    tops: BTreeMap<PathBuf, Option<PathBuf>>,
+}
+
+impl Scan {
+    /// Read what was added to the transcript since the last time.
+    pub fn update(&mut self, transcript: &Path) {
+        let Ok(mut file) = fs::File::open(transcript) else { return };
+        let len = file.metadata().map(|meta| meta.len()).unwrap_or_default();
+        if len < self.offset {
+            *self = Scan::default();
         }
-        all.push(repo_status(data, folder, &repo, at));
-        let Ok(list) = git(&repo, &["worktree", "list", "--porcelain"]) else { continue };
-        for path in list.lines().filter_map(|line| line.strip_prefix("worktree ")).map(PathBuf::from) {
-            if real(&path) != real(&repo) && path.is_dir() {
-                let state = load_state(data, &path);
-                if !state.debt.is_empty() || state.any_running(at) {
-                    all.push(repo_status(data, folder, &path, at));
+        use std::io::Seek as _;
+        if file.seek(std::io::SeekFrom::Start(self.offset)).is_err() {
+            return;
+        }
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).is_err() {
+            return;
+        }
+        // Only whole lines; a line still being written is read next time.
+        let Some(end) = bytes.iter().rposition(|byte| *byte == b'\n') else { return };
+        for line in bytes[..end].split(|byte| *byte == b'\n') {
+            if memchr::memmem::find(line, b"\"tool_use\"").is_none() || memchr::memmem::find(line, b"_path\"").is_none() {
+                continue;
+            }
+            let Ok(record) = serde_json::from_slice::<Value>(line) else { continue };
+            let Some(content) = record.pointer("/message/content").and_then(Value::as_array) else { continue };
+            for block in content {
+                let tool = block.get("name").and_then(Value::as_str).unwrap_or_default();
+                if block.get("type").and_then(Value::as_str) != Some("tool_use") || !matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit") {
+                    continue;
+                }
+                let input = block.get("input");
+                let Some(file) = input.and_then(|input| input.get("file_path").or_else(|| input.get("notebook_path"))).and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(dir) = Path::new(file).parent().map(Path::to_path_buf) else { continue };
+                let top = self.tops.entry(dir.clone()).or_insert_with(|| top_of(&dir)).clone();
+                if let Some(top) = top {
+                    *self.counts.entry(top).or_default() += 1;
                 }
             }
         }
+        self.offset += end as u64 + 1;
     }
-    all
+
+    /// The working copies, most changed first, that are still there.
+    pub fn tops(&self) -> Vec<PathBuf> {
+        let mut all: Vec<(&PathBuf, &u64)> = self.counts.iter().filter(|(top, _)| top.join(".git").exists()).collect();
+        all.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        all.into_iter().map(|(top, _)| top.clone()).collect()
+    }
 }
 
 // ───────────────────────────── the sessions' settings ─────────────────────────────
 
-/// The hooks a documented project's session runs with.
-const EVENTS: [(&str, Option<&str>); 5] = [
+/// The hooks every session Pult starts runs with.
+const EVENTS: [(&str, Option<&str>); 6] = [
     ("SessionStart", None),
     ("UserPromptSubmit", None),
+    ("PreToolUse", Some("Edit|Write|MultiEdit|NotebookEdit|Bash")),
     ("PostToolUse", Some("Edit|Write|MultiEdit|NotebookEdit")),
     ("Stop", None),
     ("SessionEnd", None),
 ];
 
-/// `--settings` of a session of a documented project: the value it would have had (`flag`: JSON or a file) with the
-/// documentation hooks. `disableAllHooks: false` keeps a repository's settings from switching the check off.
-pub fn session_settings(data: &Path, flag: &str, exe: &Path) -> Result<String, String> {
+/// `--settings` of a session Pult starts: the value it would have had (`flag`: JSON or a file) with the documentation
+/// hooks. `pin` — the session works where a repository under the mode switches hooks off in its own settings:
+/// `disableAllHooks: false` switches them on again.
+pub fn session_settings(data: &Path, flag: &str, exe: &Path, pin: bool) -> Result<String, String> {
     let text = if flag.trim_start().starts_with('{') { flag.to_string() } else { fs::read_to_string(flag).map_err(|error| error.to_string())? };
     let mut settings: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
     let command = format!("'{}' docs hook", exe.display());
@@ -1161,7 +1635,9 @@ pub fn session_settings(data: &Path, flag: &str, exe: &Path) -> Result<String, S
         hooks.insert(event.to_string(), json!([group]));
     }
     settings["hooks"] = Value::Object(hooks);
-    settings["disableAllHooks"] = json!(false);
+    if pin {
+        settings["disableAllHooks"] = json!(false);
+    }
     let text = serde_json::to_string_pretty(&settings).map_err(|error| error.to_string())? + "\n";
     let path = state_dir(data).join(format!("session-{}.json", short_hash(&text)));
     if !path.exists() {
@@ -1172,6 +1648,14 @@ pub fn session_settings(data: &Path, flag: &str, exe: &Path) -> Result<String, S
         file.write_all(text.as_bytes()).map_err(|error| error.to_string())?;
     }
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Whether a session in `folder` needs hooks switched on again: a repository under the mode, there or inside, has
+/// them off in its own Claude Code settings.
+pub fn needs_pin(data: &Path, folder: &Path) -> bool {
+    let registry = registry(data);
+    tops_of_folder(data, &registry, folder).iter().any(|(_, top)| hooks_disabled(top))
+        || folder.ancestors().any(|dir| dir.join(".git").exists() && hooks_disabled(dir) && active(data, &registry, dir).is_some())
 }
 
 /// Whether a repository's own Claude Code settings switch all hooks off (the mode switches them on again).
@@ -1187,10 +1671,12 @@ pub fn hooks_disabled(repo: &Path) -> bool {
 
 // ───────────────────────────── command line ─────────────────────────────
 
-/// `pult docs hook | status [folder] | skip --reason "…" <files> | check --staged | on <folder> <repo>… | off <folder>`
+/// `pult docs hook | status [folder] | skip --reason "…" <files> | check --staged | on <repository> [--commits] |
+/// off <repository>`
 pub fn cli(args: &[String]) -> i32 {
     let data = crate::journal::data_dir();
     let here = std::env::current_dir().unwrap_or_default();
+    let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
     let answer = |result: Result<String, String>| match result {
         Ok(text) => {
             println!("{text}");
@@ -1229,19 +1715,23 @@ pub fn cli(args: &[String]) -> i32 {
                 }
             }
         }
-        Some("on") | Some("off") if args.len() >= 2 => {
-            let on = args[0] == "on";
-            let folder = real(Path::new(&args[1]));
-            let mut wanted = config(&folder);
-            wanted.enabled = on;
-            if on {
-                wanted.repos = if args.len() > 2 { args[2..].to_vec() } else { vec![".".to_string()] };
-            }
-            let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
-            answer(apply(&data, &folder, &wanted, &exe).map(|()| format!("Documentation mode is {} for {}", if on { "on" } else { "off" }, folder.display())))
+        Some("on") if args.len() >= 2 => {
+            let Some(top) = top_of(Path::new(&args[1])) else {
+                eprintln!("{} is not in a git repository", args[1]);
+                return 1;
+            };
+            let commits = args.iter().any(|arg| arg == "--commits");
+            answer(switch_on(&data, &top, commits, &exe).map(|id| format!("Documentation mode is on for {} ({id})", top.display())))
+        }
+        Some("off") if args.len() >= 2 => {
+            let Some(id) = top_of(Path::new(&args[1])).and_then(|top| id_of(&data, &top)) else {
+                eprintln!("{} is not in a git repository", args[1]);
+                return 1;
+            };
+            answer(switch_off(&data, &id, &exe).map(|()| format!("Documentation mode is off for {id}")))
         }
         _ => {
-            eprintln!("pult docs hook | status [folder] | skip --reason \"…\" <files> | check --staged | on <folder> [repo…] | off <folder>");
+            eprintln!("pult docs hook | status [folder] | skip --reason \"…\" <files> | check --staged | on <repository> [--commits] | off <repository>");
             2
         }
     }
