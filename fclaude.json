@@ -1,13 +1,12 @@
 {
-  "version": "2.1.332-125",
-  "sha256": "d427b8fceff6ca438c97451b7dc4d7b955ae1a429d1ac133fa6556f2e1dfe3de",
-  "size": 4376788,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-125/fclaude-macos.zip",
+  "version": "2.1.332-126",
+  "sha256": "bdb92b10b50c9eba97b856fde482b41e533ca07f3536fdc6767bb5db4be7ac9c",
+  "size": 4355297,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-126/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Esc stops a turn, takes the unanswered message back into the prompt and sends queued messages, as in the original.",
-    "A message taken back with Esc is forgotten after resume, exactly as the original forgets it.",
-    "Fuckmode: pictures pasted into the prompt reach the model.",
-    "Fuckmode: tool calls are drawn again after a redraw and when a conversation is resumed."
+    "Sent text stays on screen after Enter, also while UserPromptSubmit hooks run",
+    "Long transcripts: only new bytes are read each turn, requests reach the model much faster",
+    "Fuckmode compacts at the same point as Claude Code, not earlier"
   ]
 }
