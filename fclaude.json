@@ -1,12 +1,12 @@
 {
-  "version": "2.1.332-118",
-  "sha256": "036c4e001fae67d78828157719186f1156102a0faa74e9f33b63ada0a85836a9",
-  "size": 4204148,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-118/fclaude-macos.zip",
+  "version": "2.1.332-121",
+  "sha256": "c1319e4608c3b45ba4e9cde88b7fb3a26fc916806224ac4d7900121953d9e2f1",
+  "size": 4225723,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-121/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The cursor stays in the input line on narrow terminals.",
-    "The status line gives way instead of wrapping when the terminal is narrow.",
-    "Tool calls stay on screen after a redraw."
+    "Fuckmode reads a long conversation in a stream: far less memory on large sessions.",
+    "Text can be selected with the mouse in the full-screen mode and is copied to the clipboard.",
+    "Redrawn tool rows show the short path and the same colours as during the turn."
   ]
 }
