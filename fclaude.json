@@ -1,12 +1,13 @@
 {
-  "version": "2.1.332-121",
-  "sha256": "c1319e4608c3b45ba4e9cde88b7fb3a26fc916806224ac4d7900121953d9e2f1",
-  "size": 4225723,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-121/fclaude-macos.zip",
+  "version": "2.1.332-125",
+  "sha256": "d427b8fceff6ca438c97451b7dc4d7b955ae1a429d1ac133fa6556f2e1dfe3de",
+  "size": 4376788,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-125/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Fuckmode reads a long conversation in a stream: far less memory on large sessions.",
-    "Text can be selected with the mouse in the full-screen mode and is copied to the clipboard.",
-    "Redrawn tool rows show the short path and the same colours as during the turn."
+    "Esc stops a turn, takes the unanswered message back into the prompt and sends queued messages, as in the original.",
+    "A message taken back with Esc is forgotten after resume, exactly as the original forgets it.",
+    "Fuckmode: pictures pasted into the prompt reach the model.",
+    "Fuckmode: tool calls are drawn again after a redraw and when a conversation is resumed."
   ]
 }
