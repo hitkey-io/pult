@@ -1,12 +1,15 @@
 {
-  "version": "2.1.332-126",
-  "sha256": "bdb92b10b50c9eba97b856fde482b41e533ca07f3536fdc6767bb5db4be7ac9c",
-  "size": 4355297,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-126/fclaude-macos.zip",
+  "version": "2.1.332-127",
+  "sha256": "95e95efb77b9242b382adb2a489d365ddbfd1d333085cdd989a49200b3cf3138",
+  "size": 4982666,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-127/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Sent text stays on screen after Enter, also while UserPromptSubmit hooks run",
-    "Long transcripts: only new bytes are read each turn, requests reach the model much faster",
-    "Fuckmode compacts at the same point as Claude Code, not earlier"
+    "Standalone agent runs in git worktrees",
+    "The standalone agent plans and can leave plan mode; /rewind restores the code after turns the installed CLI answered too",
+    "Palette parity with Claude Code 2.1.332: selection never falls out while scrolling, /init first while the project has no CLAUDE.md",
+    "Fuckmode signs with the claude.ai subscription from Claude Code's keychain (expired tokens refresh in memory; own `fclaude login` for machines without Claude Code)",
+    "Skill commands send their SKILL.md body to the model; API errors show on screen",
+    "Trust dialog no longer self-declines on buffered keys from a killed previous instance"
   ]
 }
