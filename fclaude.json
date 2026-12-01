@@ -1,7 +1,7 @@
 {
   "version": "2.1.332-127",
-  "sha256": "95e95efb77b9242b382adb2a489d365ddbfd1d333085cdd989a49200b3cf3138",
-  "size": 4982666,
+  "sha256": "c2b051f3b8ffe5dcad4e5efaecc15eb7ec8f3d808b9490ff13453e049c5ad240",
+  "size": 4905458,
   "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-127/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
