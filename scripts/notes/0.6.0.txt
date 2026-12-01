@@ -1,0 +1,4 @@
+All sessions (⇧⌘O): every Claude Code conversation on this computer with its title and last message, grouped by day, with search
+Any session becomes a project in its own folder, wherever it lies, or a subproject of the project it worked in
+A session Pult unpins because it can't start stays among the project's previous sessions and comes back in one click
+Conversations rewritten by other tools are recognized; one without messages resumes under its id
