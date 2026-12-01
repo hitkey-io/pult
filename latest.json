@@ -1,10 +1,12 @@
 {
-  "version": "0.5.2",
-  "sha256": "d067cc86e929ac23e14c419c67edb67c670cf5d9357b4363b37e015bb9a406de",
-  "size": 16416458,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.5.2/Pult-0.5.2.dmg",
+  "version": "0.6.0",
+  "sha256": "1842102895d0a0935de085093a9783ed33b2d65b462ddef8c80ef573dede9909",
+  "size": 16587417,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.6.0/Pult-0.6.0.dmg",
   "notes": [
-    "Ctrl+Enter sends a queued message to Claude Code right away",
-    "Turning Fuck Claude on or off and switching its mode restart sessions at once, even in the middle of a turn; Pult then continues the cut-off turn"
+    "All sessions (⇧⌘O): every Claude Code conversation on this computer with its title and last message, grouped by day, with search",
+    "Any session becomes a project in its own folder, wherever it lies, or a subproject of the project it worked in",
+    "A session Pult unpins because it can't start stays among the project's previous sessions and comes back in one click",
+    "Conversations rewritten by other tools are recognized; one without messages resumes under its id"
   ]
 }
