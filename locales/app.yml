@@ -2428,3 +2428,193 @@ fclaude:
   palette_settings:
     en: "Fuck Claude settings…"
     ru: "Настройки Fuck Claude…"
+sessions_all:
+  title:
+    en: "All sessions"
+    ru: "Все сессии"
+  title_for_name:
+    en: "Session for “%{name}”"
+    ru: "Сессия для «%{name}»"
+  menu_item:
+    en: "All sessions…"
+    ru: "Все сессии…"
+  close:
+    en: "Close"
+    ru: "Закрыть"
+  search_placeholder:
+    en: "Search titles and messages"
+    ru: "Поиск по названию и сообщениям"
+  of_total:
+    en: "%{shown} of %{total}"
+    ru: "%{shown} из %{total}"
+  today:
+    en: "Today"
+    ru: "Сегодня"
+  yesterday:
+    en: "Yesterday"
+    ru: "Вчера"
+  this_week:
+    en: "This week"
+    ru: "На этой неделе"
+  earlier:
+    en: "Earlier"
+    ru: "Раньше"
+  in_project_folder:
+    en: "In the project folder"
+    ru: "В папке проекта"
+  others:
+    en: "Others"
+    ru: "Остальные"
+  months:
+    en: "Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec"
+    ru: "янв,фев,мар,апр,мая,июн,июл,авг,сен,окт,ноя,дек"
+  date:
+    en: "%{month} %{day}"
+    ru: "%{day} %{month}"
+  date_year:
+    en: "%{month} %{day}, %{year}"
+    ru: "%{day} %{month} %{year}"
+  you:
+    en: "You:"
+    ru: "Вы:"
+  claude:
+    en: "Claude:"
+    ru: "Claude:"
+  no_messages:
+    en: "No messages"
+    ru: "Без сообщений"
+  no_requests:
+    en: "Started without a single request"
+    ru: "Запуск без единого запроса"
+  last_not_read:
+    en: "The last message wasn’t read"
+    ru: "Последнее сообщение не прочитано"
+  project:
+    en: "project"
+    ru: "проект"
+  previous:
+    en: "previous session"
+    ru: "прежняя сессия"
+  open_elsewhere:
+    en: "open in another window"
+    ru: "открыта в другом окне"
+  show_service:
+    en: "Show empty and service sessions · %{count}"
+    ru: "Показывать пустые и служебные · %{count}"
+  show_service_button:
+    en: "Show empty and service sessions"
+    ru: "Показать пустые и служебные"
+  create_project:
+    en: "Create project…"
+    ru: "Создать проект…"
+  open_name:
+    en: "Open “%{name}”"
+    ru: "Открыть «%{name}»"
+  restore_to_name:
+    en: "Return to “%{name}”"
+    ru: "Вернуть в «%{name}»"
+  pin_to_name:
+    en: "Pin to “%{name}”"
+    ru: "Закрепить за «%{name}»"
+  pinned_to_name:
+    en: "Pinned to “%{name}”. One session belongs to one project."
+    ru: "Закреплена за «%{name}». Одна сессия — один проект."
+  close_other_window:
+    en: "Close the other window to bring the session into Pult."
+    ru: "Закройте другое окно, чтобы забрать сессию в Пульт."
+  no_messages_in_session:
+    en: "This session has no messages."
+    ru: "В этой сессии нет сообщений."
+  nothing_found:
+    en: "Nothing found"
+    ru: "Ничего не нашлось"
+  nothing_found_text:
+    en: "No session matches “%{query}”. The search looks in titles and last messages, not in whole conversations."
+    ru: "По запросу «%{query}» сессий нет. Поиск идёт по названию и последним сообщениям, не по всей переписке."
+  only_hidden_match:
+    en: "“%{query}” is found only among empty and service sessions."
+    ru: "«%{query}» нашлось только среди пустых и служебных сессий."
+  only_service:
+    en: "No sessions with messages"
+    ru: "Нет сессий с сообщениями"
+  only_service_text:
+    en: "Empty and service sessions are hidden: %{count}."
+    ru: "Пустые и служебные сессии скрыты: %{count}."
+  reset_search:
+    en: "Clear search"
+    ru: "Сбросить поиск"
+  none_yet:
+    en: "No sessions yet"
+    ru: "Сессий пока нет"
+  none_yet_text:
+    en: "There have been no Claude Code conversations on this computer. Create a project — its session will appear here."
+    ru: "На этом компьютере ещё не было переписок Claude Code. Создайте проект — его сессия появится здесь."
+  cant_read:
+    en: "Couldn’t read the sessions"
+    ru: "Не удалось прочитать сессии"
+  cant_read_text:
+    en: "No access to the folder where Claude Code keeps conversations. Check its permissions and try again."
+    ru: "Нет доступа к папке, где Claude Code хранит переписки. Проверьте права и повторите."
+  new_project_title:
+    en: "New project from a session"
+    ru: "Новый проект из сессии"
+  new_subproject_title:
+    en: "New subproject from a session"
+    ru: "Новый подпроект из сессии"
+  create_project_button:
+    en: "Create project"
+    ru: "Создать проект"
+  add_to_name:
+    en: "Add to “%{name}”"
+    ru: "Добавить в «%{name}»"
+  project_is_folder:
+    en: "The project is named “%{name}”, like its folder %{path}. The session goes on working there; nothing is moved."
+    ru: "Проект будет называться «%{name}», как его папка %{path}. Сессия продолжит работу в ней, файлы никуда не переносятся."
+  name_taken_pick_folder:
+    en: "Project “%{name}” already exists. Choose another folder."
+    ru: "Проект «%{name}» уже есть. Выберите другую папку."
+  name_taken:
+    en: "Project “%{name}” already exists. Choose another name."
+    ru: "Проект «%{name}» уже есть. Выберите другое название."
+  sub_taken:
+    en: "Subproject “%{name}” already exists."
+    ru: "Подпроект «%{name}» уже есть."
+  new_folder:
+    en: "The folder where this session ran is gone. Pult creates a new one: %{path}. The conversation is kept whole."
+    ru: "Папки, где шла эта сессия, нет. Пульт создаст новую: %{path}. Переписка сохранится целиком."
+  becomes_subproject:
+    en: "This session ran in the folder of project “%{name}”: it becomes its subproject."
+    ru: "Эта сессия шла в папке проекта «%{name}» — она станет его подпроектом."
+  subproject_name:
+    en: "Subproject name"
+    ru: "Название подпроекта"
+  current_session_name:
+    en: "Name for the current session of “%{name}”"
+    ru: "Как назвать нынешнюю сессию «%{name}»"
+  main_subproject:
+    en: "Main"
+    ru: "Основная"
+  pick_folder_text:
+    en: "The folder where this session ran is gone. Choose a folder for the project."
+    ru: "Папки, где шла эта сессия, нет. Выберите папку для проекта."
+  choose_folder:
+    en: "Choose folder…"
+    ru: "Выбрать папку…"
+  other_folder:
+    en: "Another folder…"
+    ru: "Другая папка…"
+  project_created:
+    en: "Project “%{name}” created. The session is pinned to it."
+    ru: "Проект «%{name}» создан. Сессия закреплена."
+  subproject_added:
+    en: "Subproject “%{name}” added to “%{folder}”."
+    ru: "Подпроект «%{name}» добавлен в «%{folder}»."
+  no_projects_text:
+    en: "Create a project, add a folder, or take a Claude Code session that is already on this computer."
+    ru: "Создайте проект, добавьте папку или возьмите сессию Claude Code, которая уже есть на этом компьютере."
+  dropped_text:
+    en: "Pult couldn’t open the previous session: no message was found in its conversation. It stays among the previous sessions."
+    ru: "Пульт не смог открыть прежнюю сессию: в её переписке не нашлось сообщений. Она осталась в «Прежних сессиях»."
+  restore_previous:
+    en: "Return previous"
+    ru: "Вернуть прежнюю"

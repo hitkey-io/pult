@@ -33,7 +33,7 @@ use gpui_kit::{
 };
 
 use crate::actions::{
-    AddFolders, ClearTerminal, CloneSubproject, CopyPath, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
+    AddFolders, AllSessions, ClearTerminal, CloneSubproject, CopyPath, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
     RemoveProject, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseGlm, ZoomIn,
     ZoomOut, ZoomReset,
 };
@@ -2591,6 +2591,157 @@ impl Workspace {
         dialogs::open_add_folders(cx.entity().downgrade(), root, candidates, window, cx);
     }
 
+    fn all_sessions(&mut self, _: &AllSessions, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_all_sessions(None, window, cx);
+    }
+
+    /// "All sessions": every conversation on this computer; with `pin`, to choose a session for that project.
+    pub(crate) fn open_all_sessions(&mut self, pin: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut known = crate::all_sessions::Known::default();
+        for project in &self.projects {
+            let title = project.title();
+            if let Some(session) = project.session() {
+                known.pinned.insert(session.to_string(), (project.id().to_string(), title.clone()));
+            }
+            for old in project.previous() {
+                known.previous.entry(old.id.clone()).or_insert_with(|| (project.id().to_string(), title.clone()));
+            }
+        }
+        known.elsewhere = self
+            .agents
+            .iter()
+            .filter(|agent| agent.is_running() && !self.is_ours(agent) && !known.pinned.contains_key(&agent.session_id))
+            .map(|agent| agent.session_id.clone())
+            .collect();
+        let purpose = match pin.and_then(|key| self.project(&key).cloned()) {
+            Some(project) => {
+                known.folder = Some(project.path().to_path_buf());
+                crate::all_sessions::Purpose::Pin { key: project.id().to_string(), title: project.title() }
+            }
+            None => crate::all_sessions::Purpose::Browse,
+        };
+        crate::all_sessions::open(cx.entity().downgrade(), purpose, known, window, cx);
+    }
+
+    /// Where a project made from a session working in `folder` would live.
+    fn place_for(&self, folder: Option<PathBuf>) -> crate::all_sessions::Place {
+        use crate::all_sessions::Place;
+        let root = self.store.root().to_path_buf();
+        let Some(folder) = folder.filter(|folder| *folder != root) else {
+            return if self.store.needs_root() { Place::Pick } else { Place::New { root } };
+        };
+        if let Some(name) = self.store.folder_holding(&folder) {
+            let subs = self.store.subs(&name);
+            return Place::Inside { folder: name, ordinary: subs.is_empty(), taken: subs };
+        }
+        // Deeper inside the main folder: the main folder's child is the project, as for any project there.
+        let folder = match folder.strip_prefix(&root).ok().and_then(|rest| rest.components().next()) {
+            Some(first) if !self.store.needs_root() => root.join(first),
+            _ => folder,
+        };
+        Place::Folder(folder)
+    }
+
+    fn project_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.projects.iter().map(|project| project.folder().to_string()).collect();
+        names.dedup();
+        names
+    }
+
+    /// "Create project…" in "All sessions": the window over the list.
+    pub(crate) fn open_project_from_session(
+        &mut self,
+        session: crate::catalog::Session,
+        label: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let place = self.place_for(crate::all_sessions::usable_folder(session.cwd.as_deref()));
+        crate::all_sessions::open_from_session(cx.entity().downgrade(), session, label, place, self.project_names(), window, cx);
+    }
+
+    /// The same window for a folder the person chose.
+    pub(crate) fn open_project_from_folder(
+        &mut self,
+        session: crate::catalog::Session,
+        label: String,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let place = match self.store.folder_holding(&folder) {
+            Some(_) => self.place_for(Some(folder)),
+            None => crate::all_sessions::Place::Folder(folder),
+        };
+        crate::all_sessions::open_from_session(cx.entity().downgrade(), session, label, place, self.project_names(), window, cx);
+    }
+
+    pub(crate) fn open_project_by_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(key, window, cx);
+    }
+
+    /// Pin a session chosen in "All sessions" to a project, and open the project.
+    pub(crate) fn pin_session(&mut self, key: &str, session: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(key, window, cx);
+        self.choice.insert(key.to_string(), session.to_string());
+        self.bind_choice(key, window, cx);
+    }
+
+    /// Make the project (or subproject) a session belongs to, pin the session and open it there.
+    pub(crate) fn create_from_session(
+        &mut self,
+        session: &str,
+        place: crate::all_sessions::Place,
+        name: &str,
+        main_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::all_sessions::Place;
+        let made = match place {
+            Place::Folder(path) => {
+                self.store.add_folder(&path).map(|key| (key.clone(), tr!("sessions_all.project_created", name = key)))
+            }
+            Place::New { .. } => self.store.create(name).map(|project| {
+                let key = project.id().to_string();
+                (key.clone(), tr!("sessions_all.project_created", name = key))
+            }),
+            Place::Inside { folder, ordinary: true, .. } => self.store.split(&folder, main_name, name).map(|(kept, new)| {
+                crate::journal::ensure_hooks();
+                self.reload();
+                self.rekey(&folder, &kept);
+                self.terminal.update(cx, |terminal, _| terminal.rekey(&folder, &kept));
+                (new, tr!("sessions_all.subproject_added", name = name, folder = folder))
+            }),
+            Place::Inside { folder, ordinary: false, .. } => self.store.add_sub(&folder, name).map(|key| {
+                crate::journal::ensure_hooks();
+                (key, tr!("sessions_all.subproject_added", name = name, folder = folder))
+            }),
+            Place::Pick => return false,
+        };
+        let (key, message) = match made {
+            Ok(made) => made,
+            Err(message) => {
+                window.push_notification(message, cx);
+                return false;
+            }
+        };
+        self.store.bind(&key, session);
+        self.bound_here.insert(session.to_string());
+        self.reload();
+        window.close_all_dialogs(cx);
+        self.select(&key, window, cx);
+        if let Some(project) = self.project(&key).cloned()
+            && self.activity(&project) == Some(Activity::Stopped)
+        {
+            self.resume(&project, cx);
+        }
+        self.sync_terminal(cx);
+        window.push_notification(message, cx);
+        cx.notify();
+        true
+    }
+
     pub(crate) fn add_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let added = self.store.add(&paths);
         self.reload();
@@ -2812,6 +2963,7 @@ impl Workspace {
             PaletteAction::Project(id) => self.select(&id, window, cx),
             PaletteAction::NewProject => self.new_project(&NewProject, window, cx),
             PaletteAction::AddFolders => self.add_folders(&AddFolders, window, cx),
+            PaletteAction::AllSessions => self.open_all_sessions(None, window, cx),
             PaletteAction::TogglePause => self.toggle_pause(&TogglePause, window, cx),
             PaletteAction::RestartSession => self.restart_current(&RestartSession, window, cx),
             PaletteAction::PauseOthers => self.pause_others(&PauseOthers, window, cx),
@@ -3788,12 +3940,16 @@ impl Workspace {
             .icon(Icon::new(AssetIcon::FolderPlus))
             .suffix(shortcut("cmd-o"))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(AddFolders), cx));
+        let all_sessions = SidebarMenuItem::new(t("sessions_all.menu_item"))
+            .icon(Icon::new(AssetIcon::MessagesSquare))
+            .suffix(shortcut("shift-cmd-o"))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(AllSessions), cx));
 
         Sidebar::new("projects")
             .collapsible(SidebarCollapsible::Offcanvas)
             .collapsed(!self.sidebar_open)
             .child(SidebarSection::Actions(Box::new(
-                SidebarMenu::new().gap_0p5().children([new_project, add_folders]),
+                SidebarMenu::new().gap_0p5().children([new_project, add_folders, all_sessions]),
             )))
             // On first launch the empty Projects group is hidden: the placeholder on the right covers that.
             .when(!items.is_empty(), |this| {
@@ -3846,20 +4002,26 @@ impl Workspace {
                         Button::new("empty-root")
                             .label(t("workspace.choose_folder"))
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(AddFolders), cx)),
+                        Button::new("empty-root-sessions")
+                            .label(t("sessions_all.menu_item"))
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(AllSessions), cx)),
                     ],
                     cx,
                 ));
             }
             return Some(terminal::placeholder(
                 t("workspace.no_projects"),
-                t("workspace.create_project_or_add_folder"),
+                t("sessions_all.no_projects_text"),
                 vec![
-                    Button::new("empty-add")
-                        .label(t("common.add_folders"))
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(AddFolders), cx)),
                     Button::new("empty-new")
                         .label(t("common.new_project"))
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(NewProject), cx)),
+                    Button::new("empty-sessions")
+                        .label(t("sessions_all.menu_item"))
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(AllSessions), cx)),
+                    Button::new("empty-add")
+                        .label(t("common.add_folders"))
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(AddFolders), cx)),
                 ],
                 cx,
             ));
@@ -3955,24 +4117,46 @@ impl Workspace {
                 )
             };
             let starting = self.starting.contains(&id);
+            // Pult unpinned the session itself: it is the first of the previous ones, and comes back in one click.
+            let dropped = self.dropped.contains(&id).then(|| project.previous().first().map(|old| old.id.clone())).flatten();
             let text = if starting {
                 tr!("workspace.starting_new_session_for_name", name = project.name())
-            } else if self.dropped.contains(&id) {
-                t("workspace.previous_session_was_empty_and").to_string()
+            } else if dropped.is_some() {
+                t("sessions_all.dropped_text").to_string()
             } else {
                 tr!("workspace.name_keeps_one_pinned_claude", name = project.name())
+            };
+            let all = {
+                let (workspace, id) = (workspace.clone(), id.clone());
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut gpui_kit::App| {
+                    let _ = workspace.update(cx, |this, cx| this.open_all_sessions(Some(id.clone()), window, cx));
+                }
+            };
+            let buttons = match (starting, dropped) {
+                (true, _) => Vec::new(),
+                (false, Some(old)) => {
+                    let back = {
+                        let (workspace, id) = (workspace.clone(), id.clone());
+                        move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut gpui_kit::App| {
+                            let _ = workspace.update(cx, |this, cx| this.restore(&id, &old, window, cx));
+                        }
+                    };
+                    vec![
+                        Button::new("unbound-restore").label(t("sessions_all.restore_previous")).on_click(back),
+                        Button::new("unbound-all").label(t("sessions_all.menu_item")).on_click(all),
+                        Button::new("unbound-new").label(t("workspace.new_session")).on_click(new_session),
+                    ]
+                }
+                (false, None) => vec![
+                    Button::new("unbound-choose").label(t("workspace.choose_existing")).on_click(choose),
+                    Button::new("unbound-all").label(t("sessions_all.menu_item")).on_click(all),
+                    Button::new("unbound-new").label(t("workspace.new_session")).on_click(new_session),
+                ],
             };
             return Some(terminal::placeholder_with(
                 if starting { t("workspace.session_is_starting") } else { t("workspace.no_session_chosen_2") },
                 text,
-                if starting {
-                    Vec::new()
-                } else {
-                    vec![
-                        Button::new("unbound-choose").label(t("workspace.choose_existing")).on_click(choose),
-                        Button::new("unbound-new").label(t("workspace.new_session")).on_click(new_session),
-                    ]
-                },
+                buttons,
                 starting,
                 cx,
             ));
@@ -4902,6 +5086,13 @@ impl Workspace {
                         )
                     }),
             )
+            // Any session of the computer, not only this folder's.
+            .child(h_flex().child(Button::new("session-all").ghost().small().label(t("sessions_all.menu_item")).on_click({
+                let (workspace, id) = (workspace.clone(), id.clone());
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut gpui_kit::App| {
+                    let _ = workspace.update(cx, |this, cx| this.open_all_sessions(Some(id.clone()), window, cx));
+                }
+            })))
             .into_any_element()
     }
 
@@ -5242,6 +5433,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::zoom_reset))
             .on_action(cx.listener(Self::new_project))
             .on_action(cx.listener(Self::add_folders))
+            .on_action(cx.listener(Self::all_sessions))
             .on_action(cx.listener(Self::toggle_pause))
             .on_action(cx.listener(Self::restart_current))
             .on_action(cx.listener(Self::pause_others))

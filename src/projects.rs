@@ -430,7 +430,8 @@ impl ProjectStore {
                 .map(|path| Entry { path, session: None, previous: Vec::new(), pinned_at: None, added_at: None, sub: None, about: None, about_at: None, provider: None, provider_at: None })
                 .collect(),
         };
-        let root_chosen = saved.root.is_some() || !entries.is_empty();
+        // Projects made from sessions may lie anywhere: only one inside the default folder says it was chosen.
+        let root_chosen = saved.root.is_some() || entries.iter().any(|entry| entry.path.parent() == Some(root.as_path()));
         let store = Self {
             root,
             root_chosen,
@@ -696,6 +697,31 @@ impl ProjectStore {
         added
     }
 
+    /// Add a folder that may lie anywhere on the computer (a project made from a session keeps the session's
+    /// folder). Returns the project key. The main folder is not chosen by this.
+    pub fn add_folder(&mut self, path: &Path) -> Result<String, String> {
+        if !path.is_dir() {
+            return Err(tr!("projects.folder_not_found_path", path = display_path(path)));
+        }
+        let name = folder_of(path);
+        if self.entries.iter().any(|entry| entry.path == path) {
+            return Err(tr!("projects.project_name_is_already_in", name = name));
+        }
+        if self.has_folder(&name) {
+            return Err(tr!("projects.project_name_is_already_in", name = name));
+        }
+        let now = unix_now();
+        self.entries.push(Entry { path: path.to_path_buf(), session: None, previous: Vec::new(), pinned_at: None, added_at: Some(now), sub: None, about: None, about_at: None, provider: None, provider_at: None });
+        self.removed.remove(&name);
+        self.save();
+        Ok(name)
+    }
+
+    /// The project whose folder holds `path` (the folder itself or anything inside it): its folder name.
+    pub fn folder_holding(&self, path: &Path) -> Option<String> {
+        self.entries.iter().find(|entry| path.starts_with(&entry.path)).map(|entry| folder_of(&entry.path))
+    }
+
     pub fn create(&mut self, name: &str) -> Result<Project, String> {
         let name = folder_name(name);
         let name = name.as_str();
@@ -740,8 +766,9 @@ impl ProjectStore {
         merged
     }
 
-    /// Unpin a session that doesn't exist: Claude Code doesn't know it, and it has no conversation (started and
-    /// closed without writing anything). It can't be started; the project shows "no session chosen".
+    /// Unpin a session that can't be started (Claude Code doesn't know it, and no message of it was found). It is
+    /// kept among the project's previous sessions, so it comes back in one click; the project shows "no session
+    /// chosen".
     pub fn forget_session(&mut self, id: &str, session: &str) {
         let Some(entry) = self.entry_mut(id) else {
             return;
@@ -751,6 +778,8 @@ impl ProjectStore {
         }
         entry.session = None;
         entry.pinned_at = None;
+        entry.previous.retain(|previous| previous.id != session);
+        entry.previous.insert(0, PreviousSession { id: session.to_string(), until: today() });
         self.save();
     }
 
@@ -1165,6 +1194,37 @@ mod tests {
 
     fn names(projects: &ProjectStore) -> Vec<String> {
         projects.list().iter().map(|project| project.id().to_string()).collect()
+    }
+
+    #[test]
+    fn a_folder_anywhere_becomes_a_project_once() {
+        let base = std::env::temp_dir().join(format!("pult-anywhere-{}", std::process::id()));
+        let (root, outside) = (base.join("root"), base.join("work").join("reports"));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(outside.join("src")).unwrap();
+        let mut projects = store(&root, Vec::new(), &[]);
+        assert_eq!(projects.add_folder(&outside).unwrap(), "reports");
+        assert_eq!(projects.list()[0].path(), outside.as_path());
+        assert!(projects.add_folder(&outside).is_err(), "the same folder twice");
+        assert_eq!(projects.folder_holding(&outside.join("src")).as_deref(), Some("reports"));
+        assert!(projects.folder_holding(&root).is_none());
+        fs::create_dir_all(base.join("other").join("reports")).unwrap();
+        assert!(projects.add_folder(&base.join("other").join("reports")).is_err(), "a second project of that name");
+        assert!(projects.add_folder(&base.join("missing")).is_err());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_dropped_session_stays_among_the_previous_ones() {
+        let root = Path::new("/projects");
+        let mut projects = store(root, vec![entry(&root.join("MAPLE"), Some("s-empty"), Some(10), Some(5))], &[]);
+        projects.forget_session("MAPLE", "s-empty");
+        let maple = &projects.list()[0];
+        assert_eq!(maple.session(), None);
+        assert_eq!(maple.previous().iter().map(|old| old.id.as_str()).collect::<Vec<_>>(), ["s-empty"]);
+        projects.bind("MAPLE", "s-empty");
+        assert!(projects.list()[0].previous().is_empty(), "back from history, not in it twice");
+        assert_eq!(projects.list()[0].session(), Some("s-empty"));
     }
 
     #[test]

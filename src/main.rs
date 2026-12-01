@@ -3,6 +3,8 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 #[macro_use]
 mod i18n;
+mod all_sessions;
+mod catalog;
 mod claude;
 mod ideas;
 mod code;
@@ -34,6 +36,7 @@ mod actions {
         [
             NewProject,
             AddFolders,
+            AllSessions,
             OpenSettings,
             RenameProject,
             SplitProject,
@@ -84,7 +87,7 @@ use gpui_kit::component::{
 };
 // Icons beyond GPUI Kit's standard set (sections of the "Connected to Claude" panel).
 gpui_kit::assets::icon_assets!(ExtraIcons, [
-    Puzzle, Sparkles, ScrollText, FolderPlus, MessageSquare, Settings, Folder, SlidersHorizontal, Check, Circle, Minus, RefreshCw, Server, TriangleAlert, Download, Laptop, Lightbulb, FlaskConical
+    Puzzle, Sparkles, ScrollText, FolderPlus, MessageSquare, Settings, Folder, SlidersHorizontal, Check, Circle, Minus, RefreshCw, Server, TriangleAlert, Download, Laptop, Lightbulb, FlaskConical, MessagesSquare, AppWindow
 ]);
 
 /// Standard component icons plus ours.
@@ -337,6 +340,7 @@ fn main() {
                 // ⌘C on Root (GPUI Kit) is intercepted before the terminal's `on_key_down`.
                 KeyBinding::new("cmd-c", TerminalCopy, Some("Terminal")),
                 KeyBinding::new("cmd-o", AddFolders, None),
+                KeyBinding::new("shift-cmd-o", AllSessions, None),
                 KeyBinding::new("cmd-,", OpenSettings, None),
                 KeyBinding::new("shift-cmd-p", TogglePause, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
@@ -403,7 +407,7 @@ fn main() {
                 })
                 .detach();
             }
-            // Check the subproject windows' look: `PULT_DIALOG=split|subproject|remove|remove-project|palette`
+            // Check the subproject windows' look: `PULT_DIALOG=split|subproject|remove|remove-project|palette|all-sessions`
             // (with `PULT_SHOW=<project key>` to pick the project and `PULT_SUB_NAMES=A|B` to fill the fields).
             if let Ok(dialog) = std::env::var("PULT_DIALOG")
                 && let Some(window) = cx.windows().first().copied()
@@ -413,6 +417,7 @@ fn main() {
                     "subproject" => window.dispatch_action(Box::new(NewSubproject), cx),
                     "remove" => window.dispatch_action(Box::new(RemoveProject), cx),
                     "palette" => window.dispatch_action(Box::new(OpenPalette), cx),
+                    "all-sessions" => window.dispatch_action(Box::new(AllSessions), cx),
                     kind if kind.starts_with("exit-") => {
                         if let Some(workspace) = cx.try_global::<MainWorkspace>().and_then(|main| main.0.upgrade()) {
                             exit::demo(workspace.downgrade(), kind, window, cx);
@@ -469,6 +474,7 @@ pub fn install_menus(cx: &mut App) {
         Menu::new(t("app.file")).items([
             MenuItem::action(t("common.new_project"), NewProject),
             MenuItem::action(t("common.add_folders"), AddFolders),
+            MenuItem::action(t("sessions_all.menu_item"), AllSessions),
             MenuItem::separator(),
             MenuItem::action(t("app.pause_continue"), TogglePause),
             MenuItem::action(t("common.restart_session"), RestartSession),

@@ -29,6 +29,7 @@ pub enum PaletteAction {
     Project(String),
     NewProject,
     AddFolders,
+    AllSessions,
     TogglePause,
     RestartSession,
     PauseOthers,
@@ -117,6 +118,7 @@ pub fn open_palette(
         commands.push((rename_label, "", PaletteAction::RenameProject));
     }
     commands.push((t("common.add_folders"), "⌘O", PaletteAction::AddFolders));
+    commands.push((t("sessions_all.menu_item"), "⇧⌘O", PaletteAction::AllSessions));
     if let Some((label, action)) = current.subproject {
         commands.push((&*label.leak(), "", action));
     }
