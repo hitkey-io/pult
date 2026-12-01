@@ -858,8 +858,22 @@ pub fn has_conversation(transcript: &Path) -> bool {
     let read = fs::File::open(transcript).and_then(|file| file.take(4 << 20).read_to_end(&mut head));
     read.is_ok() && {
         let text = String::from_utf8_lossy(&head);
-        text.contains("\"type\":\"user\"") || text.contains("\"type\":\"assistant\"")
+        has_message_record(&text)
     }
+}
+
+/// A line of the transcript that is a user or assistant message. Writers differ in spacing (`"type":"user"` from
+/// Claude Code, `"type": "user"` from tools that rewrite the file), so the colon may have blanks around it.
+fn has_message_record(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(at) = rest.find("\"type\"") {
+        rest = &rest[at + "\"type\"".len()..];
+        let after = rest.trim_start().strip_prefix(':').map(str::trim_start);
+        if after.is_some_and(|value| value.starts_with("\"user\"") || value.starts_with("\"assistant\"")) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether the session with this id has a conversation — in any data folder (for the shared projects snapshot).
@@ -1001,6 +1015,22 @@ pub fn last_activity(project: &Path, session_id: &str) -> Option<SystemTime> {
     fs::metadata(transcripts_dir(project).join(format!("{session_id}.jsonl")))
         .and_then(|meta| meta.modified())
         .ok()
+}
+
+#[cfg(test)]
+mod conversation_tests {
+    use super::*;
+
+    #[test]
+    fn a_message_is_found_whatever_the_spacing() {
+        assert!(has_message_record(r#"{"type":"user","message":{}}"#));
+        assert!(has_message_record(r#"{"type": "assistant", "message": {}}"#));
+        assert!(has_message_record("{\"type\" :\n \"user\"}"));
+        assert!(has_message_record(r#"{"type":"mode"} {"type": "user"}"#), "a later line counts");
+        assert!(!has_message_record(r#"{"type":"mode","mode":"normal"}"#));
+        assert!(!has_message_record(r#"{"type":"cost-state","note":"user"}"#));
+        assert!(!has_message_record(""));
+    }
 }
 
 #[cfg(test)]

@@ -1637,7 +1637,13 @@ impl Workspace {
             return;
         }
         // A new session that never got a message has no transcript yet: it starts again under the same id.
-        let start = if sessions::has_transcript(project.path(), &session) { sessions::Start::Resume } else { sessions::Start::New };
+        // A transcript file without messages (a cancelled /resume, say) still takes the id: `--session-id` would
+        // be refused ("already in use"), `--resume` opens it.
+        let start = if sessions::has_transcript(project.path(), &session) || sessions::transcript_path(project.path(), &session).is_some() {
+            sessions::Start::Resume
+        } else {
+            sessions::Start::New
+        };
         self.launch(&id, start, &session, Failure::Resume, cx);
     }
 
