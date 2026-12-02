@@ -1,12 +1,9 @@
 {
-  "version": "0.6.0",
-  "sha256": "1842102895d0a0935de085093a9783ed33b2d65b462ddef8c80ef573dede9909",
-  "size": 16587417,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.6.0/Pult-0.6.0.dmg",
+  "version": "0.6.1",
+  "sha256": "87f98b6171cbafb79ee0a1a4917c62fb4cfd09e8543e37e0e2bdc5b3cd23cd35",
+  "size": 16546492,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.6.1/Pult-0.6.1.dmg",
   "notes": [
-    "All sessions (⇧⌘O): every Claude Code conversation on this computer with its title and last message, grouped by day, with search",
-    "Any session becomes a project in its own folder, wherever it lies, or a subproject of the project it worked in",
-    "A session Pult unpins because it can't start stays among the project's previous sessions and comes back in one click",
-    "Conversations rewritten by other tools are recognized; one without messages resumes under its id"
+    "Terminal theme in Settings → General and in the palette: dark as iTerm2, or light as macOS Terminal (white canvas, black text); fonts stay the same"
   ]
 }
