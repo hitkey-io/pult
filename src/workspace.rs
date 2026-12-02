@@ -223,6 +223,7 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = ProjectStore::load();
+        terminal::profile::set_theme(store.terminal_theme());
         let projects = store.list();
         // The project that was open when Pult quit; otherwise the first one.
         let selected = store
@@ -904,6 +905,19 @@ impl Workspace {
 
     pub(crate) fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
         self.terminal.update(cx, |terminal, cx| terminal.set_font_size(size, cx));
+    }
+
+    pub(crate) fn terminal_theme(&self) -> terminal::profile::Theme {
+        self.store.terminal_theme()
+    }
+
+    /// Repaint every terminal and its placeholders in `theme`; fonts and sizes stay.
+    pub(crate) fn set_terminal_theme(&mut self, theme: terminal::profile::Theme, cx: &mut Context<Self>) {
+        self.store.set_terminal_theme(theme);
+        terminal::profile::set_theme(theme);
+        self.terminal.update(cx, |_, cx| cx.notify());
+        cx.notify();
+        cx.refresh_windows();
     }
 
     /// Pult projects inside the folder and what will happen to their session during the move.
@@ -2964,6 +2978,7 @@ impl Workspace {
             PaletteAction::NewProject => self.new_project(&NewProject, window, cx),
             PaletteAction::AddFolders => self.add_folders(&AddFolders, window, cx),
             PaletteAction::AllSessions => self.open_all_sessions(None, window, cx),
+            PaletteAction::TerminalTheme(theme) => self.set_terminal_theme(theme, cx),
             PaletteAction::TogglePause => self.toggle_pause(&TogglePause, window, cx),
             PaletteAction::RestartSession => self.restart_current(&RestartSession, window, cx),
             PaletteAction::PauseOthers => self.pause_others(&PauseOthers, window, cx),

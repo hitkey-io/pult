@@ -574,8 +574,26 @@ settings:
     en: "Dark"
     ru: "Тёмная"
   terminal_always_uses_iterm2_colors:
-    en: "The terminal always uses iTerm2 colors"
-    ru: "Терминал всегда в цветах iTerm2"
+    en: "The terminal has a theme of its own, below"
+    ru: "У терминала своя тема — ниже"
+  terminal_theme:
+    en: "Terminal theme"
+    ru: "Тема терминала"
+  terminal_theme_description:
+    en: "Colors of the terminal canvas and text. The font and its size stay the same."
+    ru: "Цвета холста и текста в терминале. Шрифт и размер не меняются."
+  terminal_dark:
+    en: "Dark (as iTerm2)"
+    ru: "Тёмная (как iTerm2)"
+  terminal_light:
+    en: "Light (as Terminal)"
+    ru: "Светлая (как Терминал)"
+  palette_terminal_light:
+    en: "Light terminal theme"
+    ru: "Светлая тема терминала"
+  palette_terminal_dark:
+    en: "Dark terminal theme"
+    ru: "Тёмная тема терминала"
   language:
     en: "Language"
     ru: "Язык"

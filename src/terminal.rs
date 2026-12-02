@@ -59,23 +59,86 @@ pub(crate) mod profile {
     pub const LINE_PER_PT: f32 = 29.337 / 22.;
     pub const SIDE_MARGIN: f32 = 5.;
     pub const TOP_BOTTOM_MARGIN: f32 = 2.;
-    pub const BACKGROUND: u32 = 0x15191F;
-    pub const FOREGROUND: u32 = 0xDCDCDC;
-    pub const BOLD: u32 = 0xFFFFFF;
-    pub const CURSOR: u32 = 0xFFFFFF;
-    pub const CURSOR_TEXT: u32 = 0x000000;
-    pub const SELECTION: u32 = 0xB3D7FF;
-    pub const SELECTED_TEXT: u32 = 0x000000;
-    /// ANSI 0–15 of the same profile.
-    pub const ANSI: [u32; 16] = [
-        0x14191E, 0xB43C2A, 0x00C200, 0xC7C400, 0x2744C7, 0xC040BE, 0x00C5C7, 0xC7C7C7,
-        0x686868, 0xDD7975, 0x58E790, 0xECE100, 0xA7ABF2, 0xE17EE1, 0x60FDFF, 0xFFFFFF,
-    ];
     pub const SCROLLBACK: usize = 10_000;
-    /// Placeholders on the terminal background (no projects, no session chosen, paused).
-    pub const EMPTY_TITLE: u32 = 0xFAFAFA;
-    pub const EMPTY_HINT: u32 = 0xA3A3A3;
-    pub const EMPTY_BUTTON_BORDER: u32 = 0x2F2F2F;
+    /// The terminal's colours: the canvas, the text, the cursor, ANSI 0–15, and the placeholders drawn on the
+    /// canvas. Fonts and sizes are the same in every theme.
+    pub struct Palette {
+        pub background: u32,
+        pub foreground: u32,
+        pub bold: u32,
+        pub cursor: u32,
+        pub cursor_text: u32,
+        pub selection: u32,
+        pub selected_text: u32,
+        pub ansi: [u32; 16],
+        /// Placeholders on the terminal canvas (no projects, no session chosen, paused).
+        pub empty_title: u32,
+        pub empty_hint: u32,
+        pub empty_button_border: u32,
+    }
+
+    /// iTerm2's Default profile.
+    pub const DARK: Palette = Palette {
+        background: 0x15191F,
+        foreground: 0xDCDCDC,
+        bold: 0xFFFFFF,
+        cursor: 0xFFFFFF,
+        cursor_text: 0x000000,
+        selection: 0xB3D7FF,
+        selected_text: 0x000000,
+        ansi: [
+            0x14191E, 0xB43C2A, 0x00C200, 0xC7C400, 0x2744C7, 0xC040BE, 0x00C5C7, 0xC7C7C7,
+            0x686868, 0xDD7975, 0x58E790, 0xECE100, 0xA7ABF2, 0xE17EE1, 0x60FDFF, 0xFFFFFF,
+        ],
+        empty_title: 0xFAFAFA,
+        empty_hint: 0xA3A3A3,
+        empty_button_border: 0x2F2F2F,
+    };
+
+    /// macOS Terminal's Basic profile: white canvas, black text, grey cursor, Terminal's ANSI colours.
+    pub const LIGHT: Palette = Palette {
+        background: 0xFFFFFF,
+        foreground: 0x000000,
+        bold: 0x000000,
+        cursor: 0xA3A3A3,
+        cursor_text: 0xFFFFFF,
+        selection: 0xB3D7FF,
+        selected_text: 0x000000,
+        ansi: [
+            0x000000, 0x990000, 0x00A600, 0x999900, 0x0000B2, 0xB200B2, 0x00A6B2, 0xBFBFBF,
+            0x666666, 0xE50000, 0x00D900, 0xE5E500, 0x0000FF, 0xE500E5, 0x00E5E5, 0xE5E5E5,
+        ],
+        empty_title: 0x0A0A0A,
+        empty_hint: 0x737373,
+        empty_button_border: 0xD4D4D4,
+    };
+
+    /// Which colours the terminal uses. Saved per computer (`terminal_theme` in `state.json`).
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    pub enum Theme {
+        #[default]
+        Dark,
+        Light,
+    }
+
+    static LIGHT_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Switch every terminal to `theme`; the next frame draws it.
+    pub fn set_theme(theme: Theme) {
+        LIGHT_ON.store(theme == Theme::Light, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn theme() -> Theme {
+        if LIGHT_ON.load(std::sync::atomic::Ordering::Relaxed) { Theme::Light } else { Theme::Dark }
+    }
+
+    pub fn palette() -> &'static Palette {
+        match theme() {
+            Theme::Dark => &DARK,
+            Theme::Light => &LIGHT,
+        }
+    }
 }
 
 /// A link in the terminal text: its address and the cells it covers (may wrap to the next line).
@@ -1246,7 +1309,7 @@ fn write_note(term: &Arc<FairMutex<Term<Listener>>>, text: &str) {
 
 fn default_color(index: usize) -> u32 {
     match index {
-        0..=15 => profile::ANSI[index],
+        0..=15 => profile::palette().ansi[index],
         16..=231 => {
             let levels = [0x00, 0x5f, 0x87, 0xaf, 0xd7, 0xff];
             let value = index - 16;
@@ -1256,10 +1319,10 @@ fn default_color(index: usize) -> u32 {
             let level = (8 + 10 * (index - 232)) as u32;
             (level << 16) | (level << 8) | level
         }
-        _ if index == NamedColor::Background as usize => profile::BACKGROUND,
-        _ if index == NamedColor::Cursor as usize => profile::CURSOR,
-        _ if index == NamedColor::BrightForeground as usize => profile::BOLD,
-        _ => profile::FOREGROUND,
+        _ if index == NamedColor::Background as usize => profile::palette().background,
+        _ if index == NamedColor::Cursor as usize => profile::palette().cursor,
+        _ if index == NamedColor::BrightForeground as usize => profile::palette().bold,
+        _ => profile::palette().foreground,
     }
 }
 
@@ -1391,24 +1454,24 @@ impl Render for Terminal {
                     fg = dim(fg);
                 }
                 if cell.flags.contains(Flags::INVERSE) {
-                    let back = bg.unwrap_or(profile::BACKGROUND);
+                    let back = bg.unwrap_or(profile::palette().background);
                     bg = Some(fg);
                     fg = back;
                 }
                 if cell.flags.contains(Flags::HIDDEN) {
-                    fg = bg.unwrap_or(profile::BACKGROUND);
+                    fg = bg.unwrap_or(profile::palette().background);
                 }
                 let point = indexed.point;
                 let in_link = hovered_link.is_some_and(|link| link.cells.contains(&point));
                 if selection.is_some_and(|range| range.contains(point)) {
-                    fg = profile::SELECTED_TEXT;
-                    bg = Some(profile::SELECTION);
+                    fg = profile::palette().selected_text;
+                    bg = Some(profile::palette().selection);
                 }
                 let at_cursor = show_cursor && point == cursor.point;
                 if at_cursor {
                     if focused {
-                        fg = profile::CURSOR_TEXT;
-                        bg = Some(profile::CURSOR);
+                        fg = profile::palette().cursor_text;
+                        bg = Some(profile::palette().cursor);
                     } else {
                         let row = point.line.0 + display_offset;
                         hollow_cursor = Some((point.column.0, row));
@@ -1442,7 +1505,7 @@ impl Render for Terminal {
         }
 
         let bounds = self.bounds.clone();
-        let cursor_color = Hsla::from(rgb(profile::CURSOR));
+        let cursor_color = Hsla::from(rgb(profile::palette().cursor));
         div()
             .id("terminal")
             .key_context("Terminal")
@@ -1478,8 +1541,8 @@ impl Render for Terminal {
             .overflow_hidden()
             .px(px(profile::SIDE_MARGIN))
             .py(px(profile::TOP_BOTTOM_MARGIN))
-            .bg(Hsla::from(rgb(profile::BACKGROUND)))
-            .text_color(Hsla::from(rgb(profile::FOREGROUND)))
+            .bg(Hsla::from(rgb(profile::palette().background)))
+            .text_color(Hsla::from(rgb(profile::palette().foreground)))
             .font_family(profile::FONT)
             .text_size(px(font_size))
             .line_height(px(line_height))
@@ -1539,16 +1602,16 @@ pub fn placeholder_no_claude(check: Button, cx: &App) -> AnyElement {
         .justify_center()
         .gap_3()
         .px_6()
-        .bg(Hsla::from(rgb(profile::BACKGROUND)))
+        .bg(Hsla::from(rgb(profile::palette().background)))
         .font_family(cx.theme().font_family.clone())
         .text_size(px(14.))
         .line_height(px(20.))
-        .child(div().font_medium().text_color(Hsla::from(rgb(profile::EMPTY_TITLE))).child(t("terminal.claude_code_not_found")))
+        .child(div().font_medium().text_color(Hsla::from(rgb(profile::palette().empty_title))).child(t("terminal.claude_code_not_found")))
         .child(
             div()
                 .max_w(px(420.))
                 .text_center()
-                .text_color(Hsla::from(rgb(profile::EMPTY_HINT)))
+                .text_color(Hsla::from(rgb(profile::palette().empty_hint)))
                 .child(t("terminal.pult_runs_sessions_through_claude")),
         )
         .child(
@@ -1559,17 +1622,17 @@ pub fn placeholder_no_claude(check: Button, cx: &App) -> AnyElement {
                     gpui_kit::component::link::Link::new("claude-install")
                         .href("https://docs.claude.com/en/docs/claude-code/setup")
                         // The theme's link color is unreadable on the dark terminal background — use our own, underline too.
-                        .text_color(Hsla::from(rgb(profile::EMPTY_TITLE)))
+                        .text_color(Hsla::from(rgb(profile::palette().empty_title)))
                         .text_decoration_1()
-                        .text_decoration_color(Hsla::from(rgb(profile::EMPTY_HINT)))
+                        .text_decoration_color(Hsla::from(rgb(profile::palette().empty_hint)))
                         .child(t("terminal.how_to_install")),
                 )
                 .child(
                     check
                         .outline()
                         .bg(gpui_kit::transparent_black())
-                        .border_color(Hsla::from(rgb(profile::EMPTY_BUTTON_BORDER)))
-                        .text_color(Hsla::from(rgb(profile::EMPTY_TITLE))),
+                        .border_color(Hsla::from(rgb(profile::palette().empty_button_border)))
+                        .text_color(Hsla::from(rgb(profile::palette().empty_title))),
                 ),
         )
         .into_any_element()
@@ -1590,24 +1653,24 @@ pub fn placeholder_with(
         .justify_center()
         .gap_3()
         .px_6()
-        .bg(Hsla::from(rgb(profile::BACKGROUND)))
+        .bg(Hsla::from(rgb(profile::palette().background)))
         .font_family(cx.theme().font_family.clone())
         .text_size(px(14.))
         .line_height(px(20.))
         .when(busy, |this| {
-            this.child(gpui_kit::component::spinner::Spinner::new().color(Hsla::from(rgb(profile::EMPTY_HINT))))
+            this.child(gpui_kit::component::spinner::Spinner::new().color(Hsla::from(rgb(profile::palette().empty_hint))))
         })
         .child(
             div()
                 .font_medium()
-                .text_color(Hsla::from(rgb(profile::EMPTY_TITLE)))
+                .text_color(Hsla::from(rgb(profile::palette().empty_title)))
                 .child(title.into()),
         )
         .child(
             div()
                 .max_w(px(420.))
                 .text_center()
-                .text_color(Hsla::from(rgb(profile::EMPTY_HINT)))
+                .text_color(Hsla::from(rgb(profile::palette().empty_hint)))
                 .child(text.into()),
         )
         .when(!buttons.is_empty(), |this| {
@@ -1615,8 +1678,8 @@ pub fn placeholder_with(
                 button
                     .outline()
                     .bg(gpui_kit::transparent_black())
-                    .border_color(Hsla::from(rgb(profile::EMPTY_BUTTON_BORDER)))
-                    .text_color(Hsla::from(rgb(profile::EMPTY_TITLE)))
+                    .border_color(Hsla::from(rgb(profile::palette().empty_button_border)))
+                    .text_color(Hsla::from(rgb(profile::palette().empty_title)))
             })))
         })
         .into_any_element()
@@ -1641,8 +1704,8 @@ pub fn placeholder_steps(
     cx: &App,
 ) -> AnyElement {
     use gpui_kit::component::Sizable as _;
-    let bright = Hsla::from(rgb(profile::EMPTY_TITLE));
-    let dim = Hsla::from(rgb(profile::EMPTY_HINT));
+    let bright = Hsla::from(rgb(profile::palette().empty_title));
+    let dim = Hsla::from(rgb(profile::palette().empty_hint));
     v_flex()
         .id("terminal-placeholder")
         .size_full()
@@ -1650,7 +1713,7 @@ pub fn placeholder_steps(
         .justify_center()
         .gap_3()
         .px_6()
-        .bg(Hsla::from(rgb(profile::BACKGROUND)))
+        .bg(Hsla::from(rgb(profile::palette().background)))
         .font_family(cx.theme().font_family.clone())
         .text_size(px(14.))
         .line_height(px(20.))
@@ -1678,7 +1741,7 @@ pub fn placeholder_steps(
                 button
                     .outline()
                     .bg(gpui_kit::transparent_black())
-                    .border_color(Hsla::from(rgb(profile::EMPTY_BUTTON_BORDER)))
+                    .border_color(Hsla::from(rgb(profile::palette().empty_button_border)))
                     .text_color(bright)
             })))
         })

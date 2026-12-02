@@ -349,6 +349,9 @@ struct SavedState {
     hidden: BTreeSet<String>,
     #[serde(default)]
     terminal_font_size: Option<f32>,
+    /// The terminal's colours (this computer only).
+    #[serde(default)]
+    terminal_theme: crate::terminal::profile::Theme,
     /// The project that was open when Pult quit (its key); this computer only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_selected: Option<String>,
@@ -391,6 +394,7 @@ pub struct ProjectStore {
     collapsed: BTreeSet<String>,
     last_selected: Option<String>,
     terminal_font_size: Option<f32>,
+    terminal_theme: crate::terminal::profile::Theme,
     theme: ThemePref,
     language: crate::i18n::LangPref,
     window: Option<WindowFrame>,
@@ -441,6 +445,7 @@ impl ProjectStore {
             collapsed: saved.collapsed,
             last_selected: saved.last_selected,
             terminal_font_size: saved.terminal_font_size,
+            terminal_theme: saved.terminal_theme,
             theme: saved.theme,
             language: saved.language,
             window: saved.window,
@@ -1116,6 +1121,17 @@ impl ProjectStore {
         }
     }
 
+    pub fn terminal_theme(&self) -> crate::terminal::profile::Theme {
+        self.terminal_theme
+    }
+
+    pub fn set_terminal_theme(&mut self, theme: crate::terminal::profile::Theme) {
+        if self.terminal_theme != theme {
+            self.terminal_theme = theme;
+            self.save();
+        }
+    }
+
     fn save(&self) {
         let Some(file) = &self.state_file else {
             return;
@@ -1131,6 +1147,7 @@ impl ProjectStore {
             projects: Some(self.entries.clone()),
             hidden: BTreeSet::new(),
             terminal_font_size: self.terminal_font_size,
+            terminal_theme: self.terminal_theme,
             removed: self.removed.clone(),
             collapsed: self.collapsed.clone(),
             last_selected: self.last_selected.clone(),
@@ -1176,6 +1193,7 @@ mod tests {
             collapsed: BTreeSet::new(),
             last_selected: None,
             terminal_font_size: None,
+            terminal_theme: Default::default(),
             theme: ThemePref::default(),
             language: crate::i18n::LangPref::default(),
             window: None,

@@ -30,6 +30,8 @@ pub enum PaletteAction {
     NewProject,
     AddFolders,
     AllSessions,
+    /// Repaint the terminals in this theme.
+    TerminalTheme(crate::terminal::profile::Theme),
     TogglePause,
     RestartSession,
     PauseOthers,
@@ -161,6 +163,14 @@ pub fn open_palette(
         (t("dialogs.system_theme"), "", PaletteAction::Theme(ThemePref::System)),
         (t("common.light_theme"), "", PaletteAction::Theme(ThemePref::Light)),
         (t("common.dark_theme"), "", PaletteAction::Theme(ThemePref::Dark)),
+        match crate::terminal::profile::theme() {
+            crate::terminal::profile::Theme::Dark => {
+                (t("settings.palette_terminal_light"), "", PaletteAction::TerminalTheme(crate::terminal::profile::Theme::Light))
+            }
+            crate::terminal::profile::Theme::Light => {
+                (t("settings.palette_terminal_dark"), "", PaletteAction::TerminalTheme(crate::terminal::profile::Theme::Dark))
+            }
+        },
     ]);
     let mut command_actions = Vec::new();
     let mut command_items = Vec::new();

@@ -184,6 +184,7 @@ impl SettingsView {
         let workspace = self.workspace.clone();
         let (read, write) = (workspace.clone(), workspace.clone());
         let (lang_read, lang_write) = (workspace.clone(), workspace.clone());
+        let (term_read, term_write) = (workspace.clone(), workspace.clone());
         let (theme_read, theme_write) = (workspace.clone(), workspace);
         SettingPage::new(t("settings.general")).icon(Icon::new(AssetIcon::SlidersHorizontal)).group(
             // No group titles: in Settings a group title becomes a sub-item in the sidebar,
@@ -257,6 +258,31 @@ impl SettingsView {
                         ),
                     )
                     .description(t("settings.system_russian_if_macos_is")),
+                )
+                .item(
+                    SettingItem::new(
+                        t("settings.terminal_theme"),
+                        SettingField::dropdown(
+                            vec![
+                                ("dark".into(), t("settings.terminal_dark").into()),
+                                ("light".into(), t("settings.terminal_light").into()),
+                            ],
+                            move |cx| {
+                                let theme = term_read.upgrade().map(|workspace| workspace.read(cx).terminal_theme()).unwrap_or_default();
+                                match theme {
+                                    profile::Theme::Dark => "dark".into(),
+                                    profile::Theme::Light => "light".into(),
+                                }
+                            },
+                            move |value, cx| {
+                                let theme = if value.as_ref() == "light" { profile::Theme::Light } else { profile::Theme::Dark };
+                                if let Some(workspace) = term_write.upgrade() {
+                                    workspace.update(cx, |workspace, cx| workspace.set_terminal_theme(theme, cx));
+                                }
+                            },
+                        ),
+                    )
+                    .description(t("settings.terminal_theme_description")),
                 )
                 .item(
                     SettingItem::new(
