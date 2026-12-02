@@ -1,0 +1,1 @@
+Terminal theme in Settings → General and in the palette: dark as iTerm2, or light as macOS Terminal (white canvas, black text); fonts stay the same
