@@ -25,8 +25,12 @@ mod rename;
 mod runs;
 mod sessions;
 mod settings;
+mod sort_list;
 mod sync;
+mod takeover;
 mod terminal;
+mod trash;
+mod triage;
 mod update;
 mod workspace;
 
@@ -87,7 +91,7 @@ use gpui_kit::component::{
 };
 // Icons beyond GPUI Kit's standard set (sections of the "Connected to Claude" panel).
 gpui_kit::assets::icon_assets!(ExtraIcons, [
-    Puzzle, Sparkles, ScrollText, FolderPlus, MessageSquare, Settings, Folder, SlidersHorizontal, Check, Circle, Minus, RefreshCw, Server, TriangleAlert, Download, Laptop, Lightbulb, FlaskConical, MessagesSquare, AppWindow
+    Puzzle, Sparkles, ScrollText, FolderPlus, MessageSquare, Settings, Folder, SlidersHorizontal, Check, Circle, Minus, RefreshCw, Server, TriangleAlert, Download, Laptop, Lightbulb, FlaskConical, MessagesSquare, AppWindow, Inbox, Brush, Trash, ChevronLeft
 ]);
 
 /// Standard component icons plus ours.

@@ -2636,3 +2636,226 @@ sessions_all:
   restore_previous:
     en: "Return previous"
     ru: "Вернуть прежнюю"
+triage:
+  menu_item:
+    en: "Sort sessions"
+    ru: "Разобрать сессии"
+  window_title:
+    en: "Sessions"
+    ru: "Сессии"
+  tab_no_project:
+    en: "No project"
+    ru: "Без проекта"
+  tab_all:
+    en: "All"
+    ru: "Все"
+  search_placeholder:
+    en: "Search folders and sessions"
+    ru: "Поиск по папкам и сессиям"
+  section_no_project:
+    en: "No project"
+    ru: "Без проекта"
+  section_more:
+    en: "More"
+    ru: "Ещё"
+  sessions:
+    one:
+      en: "%{count} session"
+      ru: "%{count} сессия"
+    few:
+      en: "%{count} sessions"
+      ru: "%{count} сессии"
+    many:
+      en: "%{count} sessions"
+      ru: "%{count} сессий"
+  home:
+    en: "Home folder"
+    ru: "Домашняя папка"
+  no_folder:
+    en: "No folder"
+    ru: "Без папки"
+  folder_gone:
+    en: "folder is gone"
+    ru: "папки нет"
+  split_hint:
+    en: "folder of “%{name}” · choose a subproject"
+    ru: "папка «%{name}» · выберите подпроект"
+  junk_title:
+    en: "Service and empty"
+    ru: "Служебные и пустые"
+  junk_text:
+    en: "Runs from scripts, empty starts, temporary folders"
+    ru: "Запуски из скриптов, пустые, во временных папках"
+  junk_why:
+    en: "Runs from scripts, empty ones and those from temporary folders. Running ones and those under an hour old are left alone."
+    ru: "Запуски из скриптов, пустые и из временных папок. Идущие и моложе часа не трогаются."
+  running_cant_delete:
+    en: "Open in another window: it can’t be deleted while it runs there."
+    ru: "Открыта в другом окне: удалить её нельзя, пока она идёт там."
+  all_sorted:
+    en: "All sorted"
+    ru: "Всё разобрано"
+  all_sorted_text:
+    en: "Every session has a project. New ones show up here if Claude Code is started outside Pult and outside a project’s folder."
+    ru: "У каждой сессии есть проект. Новые появятся здесь, если запустить Claude Code вне Пульта не в папке проекта."
+  all_folders:
+    en: "All folders"
+    ru: "Все папки"
+  into_project:
+    en: "To project"
+    ru: "В проект"
+  same_folder:
+    en: "%{name} — same folder"
+    ru: "%{name} — та же папка"
+  put_into:
+    en: "%{count} added to the previous sessions of “%{name}”."
+    ru: "%{count} — в «Прежних» проекта «%{name}»."
+  delete_ellipsis:
+    en: "Delete…"
+    ru: "Удалить…"
+  delete_group_title:
+    en: "Delete %{count} from “%{name}”?"
+    ru: "Удалить %{count} из «%{name}»?"
+  delete_one_title:
+    en: "Delete the session “%{name}”?"
+    ru: "Удалить сессию «%{name}»?"
+  delete_one_text:
+    en: "The conversation goes to the Trash on this computer and is deleted on the others."
+    ru: "Переписка уйдёт в Корзину на этом компьютере и удалится на других."
+  delete_many_text:
+    en: "The conversations go to the Trash on this computer and are deleted on the others. Until the Trash is emptied they can be restored."
+    ru: "Переписки уйдут в Корзину на этом компьютере и удалятся на других. Пока Корзина не очищена, их можно вернуть."
+  running_stays:
+    one:
+      en: "%{count} session is open in another window now — it stays."
+      ru: "%{count} сессия сейчас открыта в другом окне — она останется."
+    few:
+      en: "%{count} sessions are open in another window now — they stay."
+      ru: "%{count} сессии сейчас открыты в другом окне — они останутся."
+    many:
+      en: "%{count} sessions are open in another window now — they stay."
+      ru: "%{count} сессий сейчас открыты в другом окне — они останутся."
+  delete_one_button:
+    en: "Delete session"
+    ru: "Удалить сессию"
+  delete_many_button:
+    en: "Delete %{count}"
+    ru: "Удалить %{count}"
+  deleting:
+    en: "Deleting…"
+    ru: "Удаляю…"
+  cleaning:
+    en: "Cleaning…"
+    ru: "Очищаю…"
+  progress:
+    en: "%{label} %{done} of %{total}"
+    ru: "%{label} %{done} из %{total}"
+  deleted:
+    en: "Deleted: %{count}. They are in the Trash."
+    ru: "Удалено: %{count}. Они в Корзине."
+  cleaned:
+    en: "Service sessions cleaned: %{count}, %{size}. They are in the Trash."
+    ru: "Служебные очищены: %{count}, %{size}. Они в Корзине."
+  cleaned_auto:
+    en: "Service sessions cleaned by themselves: %{count}, %{size}. They are in the Trash."
+    ru: "Служебные очищены сами: %{count}, %{size}. Они в Корзине."
+  deleted_elsewhere:
+    one:
+      en: "%{count} session deleted on another computer went to the Trash here too."
+      ru: "%{count} сессия, удалённая на другом компьютере, ушла в Корзину и здесь."
+    few:
+      en: "%{count} sessions deleted on another computer went to the Trash here too."
+      ru: "%{count} сессии, удалённые на другом компьютере, ушли в Корзину и здесь."
+    many:
+      en: "%{count} sessions deleted on another computer went to the Trash here too."
+      ru: "%{count} сессий, удалённых на другом компьютере, ушли в Корзину и здесь."
+  partly:
+    en: "Deleted %{done} of %{total}. The rest couldn’t be moved: %{reason}. They stayed in the list."
+    ru: "Удалено %{done} из %{total}. Остальные не удалось переместить: %{reason}. Они остались в списке."
+  not_in_trash:
+    en: "The Trash refused the deleted sessions (%{reason}). They are in %{path}."
+    ru: "Корзина не приняла удалённые сессии (%{reason}). Они лежат в %{path}."
+  trash_folder:
+    en: "Deleted Claude Code sessions %{when}"
+    ru: "Удалённые сессии Claude Code %{when}"
+  clean_ellipsis:
+    en: "Clean…"
+    ru: "Очистить…"
+  clean_title:
+    en: "Clean service sessions?"
+    ru: "Очистить служебные сессии?"
+  clean_text:
+    en: "These aren’t conversations with you: runs of Claude Code from scripts and programs, empty starts and starts in temporary folders."
+    ru: "Это не разговоры с вами: запуски Claude Code из скриптов и программ, пустые запуски и запуски во временных папках."
+  kind_scripts:
+    en: "Runs from scripts"
+    ru: "Запуски из скриптов"
+  kind_empty:
+    en: "Empty"
+    ru: "Пустые"
+  kind_temp:
+    en: "In temporary folders"
+    ru: "Во временных папках"
+  total:
+    en: "Total"
+    ru: "Всего"
+  clean_where:
+    en: "They go to the Trash on this computer and are deleted on the others. Running ones and those started less than an hour ago are left alone."
+    ru: "Уйдут в Корзину на этом компьютере и удалятся на других. Идущие и запущенные меньше часа назад не трогаются."
+  clean_auto:
+    en: "Clean service sessions by themselves from now on — once a day"
+    ru: "Дальше очищать служебные сами — раз в день"
+  clean_button:
+    en: "Clean %{count}"
+    ru: "Очистить %{count}"
+  clean_auto_setting:
+    en: "Clean service sessions by themselves"
+    ru: "Очищать служебные сессии сами"
+  clean_auto_setting_text:
+    en: "Once a day, runs of Claude Code from scripts, empty starts and temporary folders untouched for a day go to the Trash."
+    ru: "Раз в день запуски Claude Code из скриптов, пустые и из временных папок, не тронутые сутки, уходят в Корзину."
+  continue_here:
+    en: "Continue here…"
+    ru: "Продолжить здесь…"
+  open_there_text:
+    en: "It runs %{place}. Close it there and Pult connects by itself — or continue here: Pult closes it %{place}."
+    ru: "Она идёт %{place}. Закройте её там — Пульт подключится сам. Или продолжите здесь: Пульт закроет её %{place}."
+  in_program:
+    en: "in %{program}"
+    ru: "в %{program}"
+  in_another_window:
+    en: "in another window"
+    ru: "в другом окне"
+  in_background:
+    en: "in the background of Claude Code"
+    ru: "в фоне Claude Code"
+  close_there_title:
+    en: "Close “%{name}” %{place}?"
+    ru: "Закрыть «%{name}» %{place}?"
+  close_there_text:
+    en: "The session goes on here, in Pult, from the same place."
+    ru: "Сессия продолжится здесь, в Пульте, с того же места."
+  close_there_busy:
+    en: "A reply is being written there now: it is cut off, and Pult continues it here."
+    ru: "Там сейчас идёт ответ: он оборвётся — Пульт продолжит его сам."
+  close_there_unsent:
+    en: "Text typed %{place} and not sent is lost."
+    ru: "Текст, набранный %{place} и не отправленный, пропадёт."
+  close_and_continue:
+    en: "Close and continue here"
+    ru: "Закрыть и продолжить здесь"
+  closing_title:
+    en: "Closing the session %{place}…"
+    ru: "Закрываю сессию %{place}…"
+  closing_text:
+    en: "Waiting for Claude to finish the conversation. No longer than 10 seconds — then Pult closes it by itself."
+    ru: "Жду, пока Claude допишет переписку. Не дольше 10 секунд — потом Пульт закроет её сам."
+  failed_title:
+    en: "Couldn’t close the session %{place}"
+    ru: "Не удалось закрыть сессию %{place}"
+  failed_not_ours:
+    en: "It was started by another macOS user, and Pult may not close it. Close it there yourself."
+    ru: "Она запущена от другого пользователя macOS, у Пульта нет прав её закрыть. Закройте её там сами."
+  failed_stuck:
+    en: "It didn’t close even when forced. Close it there yourself and try again."
+    ru: "Она не закрылась даже принудительно. Закройте её там сами и повторите."

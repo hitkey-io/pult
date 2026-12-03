@@ -43,31 +43,100 @@ pub struct Session {
     /// The folder the session last worked in; a worktree under `.claude/worktrees/` counts as its repository.
     pub cwd: Option<PathBuf>,
     pub modified: SystemTime,
+    /// How Claude Code was started: `cli` for a person at a terminal, `sdk-cli` for `claude -p` and the Agent SDK,
+    /// `claude-vscode`, `claude-desktop`… `None` in old transcripts.
+    pub entrypoint: Option<String>,
+    /// Every copy of the transcript (a conversation can sit in two data folders).
+    pub files: Vec<PathBuf>,
+    /// Size of all its copies, bytes.
+    pub bytes: u64,
+    /// Claude answered in it at least once (a reply was seen at its start or end).
+    pub answered: bool,
+}
+
+/// Why a session is service clutter rather than a conversation of the person's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Junk {
+    /// Started by a script or a program: `claude -p`, the Agent SDK.
+    Script,
+    /// Not one request in it.
+    Empty,
+    /// It ran in a temporary folder (tests, probes).
+    Temp,
 }
 
 impl Session {
     /// The line the list shows first: the session's own name, else what the person asked first, else last.
     pub fn label(&self) -> Option<&str> {
-        self.title.as_deref().or(self.first.as_deref()).or_else(|| match &self.last {
+        self.title.as_deref().or(self.first.as_deref()).or(match &self.last {
             Some(Said { by: Speaker::Person, text }) => Some(text.as_str()),
             _ => None,
         })
     }
 
-    /// Nothing was said in it: a start that never got a request, a tool run, a probe.
+    /// Nothing was said in it: no request of the person's was found and Claude never answered.
     pub fn is_empty(&self) -> bool {
-        self.first.is_none() && self.last.is_none()
+        self.first.is_none() && self.last.is_none() && !self.answered
     }
 
-    /// It ran in a temporary folder (tests, probes, one-off runs).
+    /// It ran in a temporary folder (tests, probes, one-off runs), or inside Claude Code's own data.
     pub fn in_temp_folder(&self) -> bool {
-        self.cwd.as_deref().is_some_and(is_temporary)
+        let claude = dirs::home_dir().unwrap_or_default().join(".claude");
+        self.cwd.as_deref().is_some_and(|cwd| is_temporary(cwd) || cwd.starts_with(&claude))
     }
 
-    /// Hidden unless the person asks for everything: empty, or from a temporary folder.
-    pub fn is_service(&self) -> bool {
-        self.is_empty() || self.in_temp_folder()
+    /// Started by a script or a program, not by a person at a terminal.
+    pub fn is_scripted(&self) -> bool {
+        self.entrypoint.as_deref().is_some_and(is_scripted)
     }
+
+    /// Why it is clutter, if it is.
+    pub fn junk(&self) -> Option<Junk> {
+        if self.is_scripted() {
+            Some(Junk::Script)
+        } else if self.is_empty() {
+            Some(Junk::Empty)
+        } else if self.in_temp_folder() {
+            Some(Junk::Temp)
+        } else {
+            None
+        }
+    }
+
+    /// Hidden unless the person asks for everything: started by a script, empty, or from a temporary folder.
+    pub fn is_service(&self) -> bool {
+        self.junk().is_some()
+    }
+}
+
+/// An entrypoint of a run that no person typed into: `sdk-cli`, `sdk-ts`, `sdk-py`.
+pub fn is_scripted(entrypoint: &str) -> bool {
+    entrypoint.starts_with("sdk")
+}
+
+/// A transcript that is clutter by its first records alone (sync skips it): started by a script, or in a temporary
+/// folder. Reads at most 64 KB.
+pub fn quick_junk(path: &Path) -> bool {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut head = vec![0; 64 << 10];
+    let Ok(read) = file.read(&mut head) else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&head[..read]);
+    for line in head.lines().filter(|line| line.starts_with('{') && (line.contains("\"entrypoint\"") || line.contains("\"cwd\""))) {
+        let Some(record) = parse(line) else {
+            continue;
+        };
+        if record.get("entrypoint").and_then(serde_json::Value::as_str).is_some_and(is_scripted) {
+            return true;
+        }
+        if let Some(cwd) = record.get("cwd").and_then(serde_json::Value::as_str) {
+            return is_temporary(Path::new(cwd));
+        }
+    }
+    false
 }
 
 /// A temporary folder of the system. A home folder is never one, wherever it lies.
@@ -107,11 +176,23 @@ pub fn scan(projects_dir: &Path) -> Result<Vec<Session>, String> {
                 continue;
             }
             let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            if found.get(&id).is_some_and(|known| known.modified >= modified) {
+            let size = meta.len() + dir_size(&path.with_extension(""));
+            if let Some(known) = found.get_mut(&id)
+                && known.modified >= modified
+            {
+                known.files.push(path);
+                known.bytes += size;
                 continue;
             }
             let (head, tail) = read_ends(&path, meta.len()).unwrap_or_default();
-            found.insert(id.clone(), read(&id, &head, &tail, modified));
+            let mut session = read(&id, &head, &tail, modified);
+            if let Some(older) = found.remove(&id) {
+                session.files = older.files;
+                session.bytes = older.bytes;
+            }
+            session.files.push(path);
+            session.bytes += size;
+            found.insert(id.clone(), session);
         }
     }
     let mut sessions: Vec<Session> = found.into_values().collect();
@@ -119,8 +200,23 @@ pub fn scan(projects_dir: &Path) -> Result<Vec<Session>, String> {
     Ok(sessions)
 }
 
+/// Bytes of everything in a folder (a session's subagents and tool output); 0 when there is none.
+pub fn dir_size(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => dir_size(&entry.path()),
+            Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |meta| meta.len()),
+            _ => 0,
+        })
+        .sum()
+}
+
 /// The session id of a transcript file: `<uuid>.jsonl`.
-fn session_id(path: &Path) -> Option<String> {
+pub fn session_id(path: &Path) -> Option<String> {
     if path.extension()? != "jsonl" {
         return None;
     }
@@ -184,9 +280,14 @@ pub fn read(id: &str, head: &str, tail: &str, modified: SystemTime) -> Session {
         }
     }
     let mut first = None;
+    let mut entrypoint = None;
     for line in head.lines().filter(|line| line.starts_with('{')) {
-        if first.is_some() && cwd.is_some() {
+        if first.is_some() && cwd.is_some() && entrypoint.is_some() {
             break;
+        }
+        if entrypoint.is_none() && line.contains("\"entrypoint\"") {
+            entrypoint = parse(line)
+                .and_then(|record| record.get("entrypoint").and_then(serde_json::Value::as_str).map(str::to_string));
         }
         if first.is_none() && may_be_request(line) {
             let record = parse(line);
@@ -198,7 +299,26 @@ pub fn read(id: &str, head: &str, tail: &str, modified: SystemTime) -> Session {
             cwd = parse(line).as_ref().and_then(working_folder);
         }
     }
-    Session { id: id.to_string(), title, first, last: said(person, claude), cwd, modified }
+    Session {
+        id: id.to_string(),
+        title,
+        first,
+        last: said(person, claude),
+        cwd,
+        modified,
+        entrypoint,
+        files: Vec::new(),
+        bytes: 0,
+        answered: answered(head) || answered(tail),
+    }
+}
+
+/// Claude answered the person somewhere in `text`: a reply of the main conversation (not a subagent's, not the
+/// "No response requested." to a service record).
+fn answered(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.contains("\"type\":\"assistant\"") && !line.contains("\"isSidechain\":true") && !line.contains("No response requested.")
+    })
 }
 
 fn parse(line: &str) -> Option<serde_json::Value> {
@@ -267,9 +387,37 @@ fn person_text(record: &serde_json::Value) -> Option<String> {
         }
         _ => return None,
     };
+    if let Some(command) = command_text(text) {
+        return command.map(|command| cut(&command));
+    }
     let text = one_line(text);
     let noise = text.starts_with('<') || text.starts_with("[Request interrupted") || text.starts_with("Caveat:");
     (!text.is_empty() && !noise).then(|| cut(&text))
+}
+
+/// Commands of Claude Code itself: they say nothing about what a session is about.
+const HOUSEKEEPING: [&str; 26] = [
+    "clear", "compact", "exit", "quit", "model", "resume", "rename", "login", "logout", "config", "status", "cost",
+    "help", "mcp", "permissions", "memory", "fast", "effort", "theme", "vim", "doctor", "context", "usage", "plugin",
+    "hooks", "statusline",
+];
+
+/// A slash command typed by the person: `Some(Some("/skill args"))` — a request; `Some(None)` — a command of
+/// Claude Code itself; `None` — not a command.
+fn command_text(text: &str) -> Option<Option<String>> {
+    let between = |open: &str, close: &str| {
+        let start = text.find(open)? + open.len();
+        let end = text[start..].find(close)? + start;
+        Some(one_line(&text[start..end]))
+    };
+    let name = between("<command-name>", "</command-name>")?;
+    let bare = name.trim_start_matches('/');
+    if HOUSEKEEPING.contains(&bare) {
+        return Some(None);
+    }
+    let args = between("<command-args>", "</command-args>").unwrap_or_default();
+    let name = if name.starts_with('/') { name } else { format!("/{name}") };
+    Some(Some(if args.is_empty() { name } else { format!("{name} {args}") }))
 }
 
 /// What Claude wrote, if the record is a reply with text.
@@ -423,6 +571,20 @@ mod tests {
         let session = read("s", &text, &text, SystemTime::UNIX_EPOCH);
         assert!(session.is_empty(), "{session:?}");
         assert!(session.is_service());
+    }
+
+    #[test]
+    fn a_skill_called_with_a_command_is_a_request() {
+        let text = [
+            person("<command-message>figma:figma-use</command-message>\n<command-name>/figma:figma-use</command-name>\n<command-args>нарисуй экран</command-args>"),
+            line(serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read"}]}})),
+        ]
+        .concat();
+        let session = read("s", &text, &text, SystemTime::UNIX_EPOCH);
+        assert_eq!(session.first.as_deref(), Some("/figma:figma-use нарисуй экран"));
+        assert!(!session.is_empty() && !session.is_service());
+        let answered = line(serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read"}]}}));
+        assert!(!read("s", &answered, &answered, SystemTime::UNIX_EPOCH).is_empty(), "Claude answered: not empty");
     }
 
     #[test]

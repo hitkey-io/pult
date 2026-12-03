@@ -45,6 +45,8 @@ use crate::dialogs::{self, PaletteAction};
 use crate::migrate::{self, Move};
 
 mod docs_card;
+mod sorting;
+pub(crate) use sorting::{day_month, trash_label};
 use crate::projects::{Project, ProjectStore, ThemePref, display_path, key_for, split_key};
 use crate::rename::{self, Target};
 use crate::sessions::{self, Activity, Agent, Transcript};
@@ -95,6 +97,8 @@ pub enum Tone {
 pub struct Workspace {
     /// The documentation mode cards (`workspace/docs_card.rs`).
     docs: docs_card::DocsState,
+    /// Sessions without a project, and sessions being taken from another window (`workspace/sorting.rs`).
+    sorting: sorting::SortState,
     store: ProjectStore,
     projects: Vec<Project>,
     selected: Option<String>,
@@ -298,6 +302,7 @@ impl Workspace {
             to_start: Default::default(),
             continue_turn: HashMap::new(),
             docs: Default::default(),
+            sorting: Default::default(),
             quitting: false,
             moving_in: false,
             code_rows: HashMap::new(),
@@ -1434,6 +1439,7 @@ impl Workspace {
             .map(|session| (session.to_string(), crate::code::summary(&paths, session)))
             .collect();
         self.track_presence(cx);
+        self.sort_when_due(cx);
         // Started: the steps of a move are no longer needed.
         self.moved_from.retain(|id, _| {
             self.starting.contains(id) || self.restoring.contains_key(id) || self.handoff.contains_key(id) || self.code_stuck.contains_key(id)
@@ -2606,11 +2612,58 @@ impl Workspace {
     }
 
     fn all_sessions(&mut self, _: &AllSessions, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_all_sessions(None, window, cx);
+        self.open_sessions_window(self.waiting_sessions() > 0, window, cx);
+    }
+
+    /// The Sessions window on its "No project" tab (`sorting`) or on "All".
+    pub(crate) fn open_sessions_window(&mut self, sorting: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_all_sessions_with(None, Some(sorting), window, cx);
+    }
+
+    /// Projects sessions can be put into, for "To project".
+    fn sort_targets(&self) -> Vec<crate::sort_list::Target> {
+        let mut targets: Vec<crate::sort_list::Target> = Vec::new();
+        for project in &self.projects {
+            match project.sub() {
+                None => targets.push(crate::sort_list::Target {
+                    key: Some(project.id().to_string()),
+                    title: project.title(),
+                    folder: project.path().to_path_buf(),
+                    subs: Vec::new(),
+                }),
+                Some(sub) => {
+                    let entry = (project.id().to_string(), sub.to_string());
+                    match targets.iter_mut().find(|target| target.key.is_none() && target.title == project.folder()) {
+                        Some(target) => target.subs.push(entry),
+                        None => targets.push(crate::sort_list::Target {
+                            key: None,
+                            title: project.folder().to_string(),
+                            folder: project.path().to_path_buf(),
+                            subs: vec![entry],
+                        }),
+                    }
+                }
+            }
+        }
+        targets.sort_by_key(|target| target.title.to_lowercase());
+        targets
+    }
+
+    /// "To project": sessions go to the project's previous ones.
+    pub(crate) fn put_into_project(&mut self, key: &str, sessions: &[(String, String)], cx: &mut Context<Self>) -> usize {
+        let added = self.store.add_previous(key, sessions);
+        self.reload();
+        self.request_sort(cx);
+        cx.notify();
+        added
     }
 
     /// "All sessions": every conversation on this computer; with `pin`, to choose a session for that project.
     pub(crate) fn open_all_sessions(&mut self, pin: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_all_sessions_with(pin, None, window, cx);
+    }
+
+    fn open_all_sessions_with(&mut self, pin: Option<String>, sorting: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
         let mut known = crate::all_sessions::Known::default();
         for project in &self.projects {
             let title = project.title();
@@ -2634,7 +2687,13 @@ impl Workspace {
             }
             None => crate::all_sessions::Purpose::Browse,
         };
-        crate::all_sessions::open(cx.entity().downgrade(), purpose, known, window, cx);
+        let sort = match purpose {
+            crate::all_sessions::Purpose::Browse => {
+                Some((self.sorting_known(), self.sort_targets(), sorting.unwrap_or(self.waiting_sessions() > 0)))
+            }
+            crate::all_sessions::Purpose::Pin { .. } => None,
+        };
+        crate::all_sessions::open(cx.entity().downgrade(), purpose, known, sort, window, cx);
     }
 
     /// Where a project made from a session working in `folder` would live.
@@ -2670,8 +2729,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_project_from_sessions(session, label, Vec::new(), window, cx);
+    }
+
+    /// The same for a folder's sessions: the newest is pinned, `rest` go to the project's previous ones.
+    pub(crate) fn open_project_from_sessions(
+        &mut self,
+        session: crate::catalog::Session,
+        label: String,
+        rest: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let place = self.place_for(crate::all_sessions::usable_folder(session.cwd.as_deref()));
-        crate::all_sessions::open_from_session(cx.entity().downgrade(), session, label, place, self.project_names(), window, cx);
+        crate::all_sessions::open_from_session(cx.entity().downgrade(), session, label, rest, place, self.project_names(), window, cx);
     }
 
     /// The same window for a folder the person chose.
@@ -2679,6 +2750,7 @@ impl Workspace {
         &mut self,
         session: crate::catalog::Session,
         label: String,
+        rest: Vec<(String, String)>,
         folder: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2687,7 +2759,7 @@ impl Workspace {
             Some(_) => self.place_for(Some(folder)),
             None => crate::all_sessions::Place::Folder(folder),
         };
-        crate::all_sessions::open_from_session(cx.entity().downgrade(), session, label, place, self.project_names(), window, cx);
+        crate::all_sessions::open_from_session(cx.entity().downgrade(), session, label, rest, place, self.project_names(), window, cx);
     }
 
     pub(crate) fn open_project_by_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -2708,6 +2780,7 @@ impl Workspace {
         place: crate::all_sessions::Place,
         name: &str,
         main_name: &str,
+        rest: &[(String, String)],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -2741,8 +2814,10 @@ impl Workspace {
             }
         };
         self.store.bind(&key, session);
+        self.store.add_previous(&key, rest);
         self.bound_here.insert(session.to_string());
         self.reload();
+        self.request_sort(cx);
         window.close_all_dialogs(cx);
         self.select(&key, window, cx);
         if let Some(project) = self.project(&key).cloned()
@@ -3956,16 +4031,33 @@ impl Workspace {
             .icon(Icon::new(AssetIcon::FolderPlus))
             .suffix(shortcut("cmd-o"))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(AddFolders), cx));
-        let all_sessions = SidebarMenuItem::new(t("sessions_all.menu_item"))
-            .icon(Icon::new(AssetIcon::MessagesSquare))
-            .suffix(shortcut("shift-cmd-o"))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(AllSessions), cx));
+        // "Sort sessions" — only while some session belongs to no project; the count is its badge.
+        let waiting = self.waiting_sessions();
+        let sort_sessions = (waiting > 0).then(|| {
+            let workspace = cx.entity().downgrade();
+            let (background, foreground) = (cx.theme().foreground, cx.theme().background);
+            SidebarMenuItem::new(t("triage.menu_item"))
+                .icon(Icon::new(AssetIcon::Inbox))
+                .suffix(move |_: &mut Window, _: &mut gpui_kit::App| {
+                    div()
+                        .px_1p5()
+                        .rounded_full()
+                        .bg(background)
+                        .text_xs()
+                        .text_color(foreground)
+                        .child(waiting.to_string())
+                        .into_any_element()
+                })
+                .on_click(move |_, window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.open_sessions_window(true, window, cx));
+                })
+        });
 
         Sidebar::new("projects")
             .collapsible(SidebarCollapsible::Offcanvas)
             .collapsed(!self.sidebar_open)
             .child(SidebarSection::Actions(Box::new(
-                SidebarMenu::new().gap_0p5().children([new_project, add_folders, all_sessions]),
+                SidebarMenu::new().gap_0p5().children([new_project, add_folders].into_iter().chain(sort_sessions)),
             )))
             // On first launch the empty Projects group is hidden: the placeholder on the right covers that.
             .when(!items.is_empty(), |this| {
@@ -4360,12 +4452,19 @@ impl Workspace {
                             let _ = workspace.update(cx, |this, cx| this.start_switch(&id, cx));
                         }
                     };
-                    Some(terminal::placeholder(
-                        t("workspace.session_is_open_in_another"),
-                        t("workspace.close_it_there_pult_will"),
-                        vec![Button::new("elsewhere-switch").label(t("common.change_session")).on_click(switch)],
-                        cx,
-                    ))
+                    let take = {
+                        let (workspace, id) = (workspace.clone(), id.clone());
+                        move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut gpui_kit::App| {
+                            let _ = workspace.update(cx, |this, cx| this.confirm_take_from_window(&id, window, cx));
+                        }
+                    };
+                    let retry = {
+                        let (workspace, id) = (workspace.clone(), id.clone());
+                        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+                            let _ = workspace.update(cx, |this, cx| this.take_from_window(&id, cx));
+                        }
+                    };
+                    Some(self.render_taking(&id, session, take, retry, switch, cx))
                 }
             }
             _ => {

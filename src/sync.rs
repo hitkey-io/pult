@@ -28,7 +28,7 @@
 //! same project on the other computer and is kept out of git (`.git/info/exclude`).
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     fs,
     io::{Read as _, Seek as _, SeekFrom, Write as _},
     path::{Path, PathBuf},
@@ -465,6 +465,7 @@ fn scan(paths: &Paths, scope: &Scope) -> (Vec<Item>, BTreeMap<String, String>) {
         }
         Scope::Projects => {}
     }
+    drop_unwanted(paths, &mut items);
     if let Some(item) = shared_item(paths) {
         items.push(item);
     }
@@ -472,6 +473,33 @@ fn scan(paths: &Paths, scope: &Scope) -> (Vec<Item>, BTreeMap<String, String>) {
         items.push(item);
     }
     (items, places)
+}
+
+/// The session a synced file belongs to: `<id>.jsonl`, `<id>/…` in a data folder or in the file history.
+fn session_of(place: &str, file: &str) -> Option<String> {
+    if place == "pult:" {
+        return None;
+    }
+    let first = file.split('/').next()?;
+    let id = first.strip_suffix(".jsonl").unwrap_or(first);
+    crate::catalog::session_id(Path::new(&format!("{id}.jsonl")))
+}
+
+/// Sessions not to send: deleted ones, and service clutter (`claude -p`, temporary folders) — the other
+/// computers have no use for it.
+fn drop_unwanted(paths: &Paths, items: &mut Vec<Item>) {
+    let deleted = crate::trash::own(&paths.app);
+    let mut junk: HashMap<String, bool> = HashMap::new();
+    for item in items.iter() {
+        if item.log && item.file.ends_with(".jsonl") && !item.file.contains('/') && item.place != "history:" {
+            let id = item.file.trim_end_matches(".jsonl").to_string();
+            junk.insert(id, crate::catalog::quick_junk(&item.path));
+        }
+    }
+    items.retain(|item| match session_of(&item.place, &item.file) {
+        Some(id) => !deleted.contains_key(&id) && !junk.get(&id).copied().unwrap_or(false),
+        None => true,
+    });
 }
 
 // ───────────────────────────── project `.pult` folders ─────────────────────────────
@@ -621,6 +649,7 @@ fn shared_item(paths: &Paths) -> Option<Item> {
     }
     pins.device_name = config.device_name;
     pins.presence = crate::presence::Presence::load();
+    pins.deleted = crate::trash::own(&paths.app);
     let text = serde_json::to_string_pretty(&pins).ok()? + "\n";
     let file = format!("projects-{device}.json");
     let path = shared_dir(paths).join(&file);
@@ -1617,7 +1646,19 @@ fn pull_with(paths: &Paths, config: &Config) -> Result<Pulled, String> {
     let mut pulled = Pulled::default();
     let mut same = Vec::new();
     let mut jobs = Vec::new();
+    // A session deleted here or on another computer isn't taken again — unless a project here keeps it.
+    let mut deleted = crate::trash::all(paths);
+    if let Some(projects) = crate::projects::shared_projects(&paths.app.join("state.json")) {
+        for project in projects.projects.values() {
+            for id in project.session.iter().chain(project.previous.iter().map(|previous| &previous.id)) {
+                deleted.remove(id);
+            }
+        }
+    }
     for remote in listing.files {
+        if session_of(&remote.place, &remote.file).is_some_and(|id| deleted.contains(&id)) {
+            continue;
+        }
         let Some(path) = local_path(paths, &remote.place, &remote.file) else { continue };
         match decide(&remote, &path, state.files.get(&remote.key())) {
             Fetch::Same(entry) => same.push((remote.key(), entry)),

@@ -8,7 +8,7 @@
 //! New folders in the main folder don't get into Pult by themselves. Pult never deletes anything from disk.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -115,6 +115,9 @@ pub struct SharedProjects {
     /// Where sessions are running (`presence.rs`).
     #[serde(default)]
     pub presence: crate::presence::Presence,
+    /// Sessions deleted on this computer, with the time (`trash.rs`): the others delete them too.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deleted: BTreeMap<String, u64>,
 }
 
 /// The projects snapshot from `state.json` (also read by windowless sync).
@@ -786,6 +789,30 @@ impl ProjectStore {
         entry.previous.retain(|previous| previous.id != session);
         entry.previous.insert(0, PreviousSession { id: session.to_string(), until: today() });
         self.save();
+    }
+
+    /// Put sessions among the project's previous ones (session, "DD.MM" of its last activity), after those it has.
+    /// A session the project or any other project already keeps is passed over. Returns how many were added.
+    pub fn add_previous(&mut self, id: &str, sessions: &[(String, String)]) -> usize {
+        let kept: HashSet<String> = self
+            .entries
+            .iter()
+            .flat_map(|entry| entry.session.iter().cloned().chain(entry.previous.iter().map(|previous| previous.id.clone())))
+            .collect();
+        let Some(entry) = self.entry_mut(id) else {
+            return 0;
+        };
+        let mut added = 0;
+        for (session, until) in sessions {
+            if !kept.contains(session) && !entry.previous.iter().any(|previous| &previous.id == session) {
+                entry.previous.push(PreviousSession { id: session.clone(), until: until.clone() });
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.save();
+        }
+        added
     }
 
     /// Pin a session to the project; the previous one goes to history.

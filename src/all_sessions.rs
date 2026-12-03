@@ -270,7 +270,8 @@ impl Sessions {
             return Offer { why: Some((t("sessions_all.close_other_window").into(), true)), ..Offer::default() };
         }
         if row.session.is_empty() {
-            return Offer { why: Some((t("sessions_all.no_messages_in_session").into(), false)), ..Offer::default() };
+            let delete = matches!(self.purpose, Purpose::Browse) && row.link == Link::None;
+            return Offer { why: Some((t("sessions_all.no_messages_in_session").into(), false)), delete, ..Offer::default() };
         }
         match (&self.purpose, &row.link) {
             (Purpose::Browse, Link::Pinned { key, title }) => {
@@ -280,15 +281,17 @@ impl Sessions {
                 main: Some((t("sessions_all.create_project").into(), Act::Create)),
                 second: Some((tr!("sessions_all.restore_to_name", name = title), Act::Restore(key.clone()))),
                 why: None,
+                delete: false,
             },
             (Purpose::Browse, Link::None) => {
-                Offer { main: Some((t("sessions_all.create_project").into(), Act::Create)), ..Offer::default() }
+                Offer { main: Some((t("sessions_all.create_project").into(), Act::Create)), delete: true, ..Offer::default() }
             }
             // One session — one project: a session pinned elsewhere is opened there, not taken.
             (Purpose::Pin { .. }, Link::Pinned { key, title }) => Offer {
                 second: Some((tr!("sessions_all.open_name", name = title), Act::Open(key.clone()))),
                 why: Some((tr!("sessions_all.pinned_to_name", name = title), false)),
                 main: None,
+                delete: false,
             },
             (Purpose::Pin { key, title }, _) => {
                 Offer { main: Some((tr!("sessions_all.pin_to_name", name = title), Act::Pin(key.clone()))), ..Offer::default() }
@@ -331,10 +334,12 @@ struct Offer {
     second: Option<(String, Act)>,
     /// Why the main action is unavailable, and whether the window icon goes with it.
     why: Option<(String, bool)>,
+    /// A session of no project, not running: it can be deleted.
+    delete: bool,
 }
 
 /// When the session was last active: the time today, "yesterday", else the date.
-fn when(time: SystemTime, now: SystemTime) -> String {
+pub fn when(time: SystemTime, now: SystemTime) -> String {
     let (year, month, day, hour, minute) = catalog::local(time);
     match catalog::period(time, now) {
         Period::Today => format!("{hour:02}:{minute:02}"),
@@ -622,9 +627,57 @@ fn scan_into(state: Entity<ListState<Sessions>>, window: &mut Window, cx: &mut A
         .detach();
 }
 
-/// The window's content: title and count, the list, the bottom line.
+/// "Delete…" for the selected session of no project: after asking, to the Trash; the list is read again.
+fn confirm_delete_one(state: Entity<ListState<Sessions>>, window: &mut Window, cx: &mut App) {
+    let Some(row) = state.read(cx).delegate().selected_row() else {
+        return;
+    };
+    let session = row.session.clone();
+    let title = tr!("triage.delete_one_title", name = row.label);
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (state, session) = (state.clone(), session.clone());
+        alert
+            .title(SharedString::from(title.clone()))
+            .description(t("triage.delete_one_text"))
+            .show_cancel(true)
+            .cancel_text(t("common.cancel"))
+            .ok_text(t("triage.delete_one_button"))
+            .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
+            .on_ok(move |_, window, cx| {
+                let list = vec![(session.id.clone(), session.files.clone())];
+                let task = cx.background_spawn(async move {
+                    crate::trash::delete(&crate::sync::Paths::real(), &list, &crate::workspace::trash_label(), &|_| {})
+                });
+                let weak = state.downgrade();
+                window
+                    .spawn(cx, async move |cx| {
+                        let gone = task.await;
+                        let _ = cx.update(|window, cx| {
+                            let message = match gone.failed.first() {
+                                Some((_, reason)) => tr!("triage.partly", done = 0, total = 1, reason = reason),
+                                None => tr!("triage.deleted", count = crate::i18n::count(1, "triage.sessions")),
+                            };
+                            window.push_notification(message, cx);
+                            if let Some(state) = weak.upgrade() {
+                                let workspace = state.read(cx).delegate().workspace.clone();
+                                let _ = workspace.update(cx, |this, cx| this.request_sort(cx));
+                                scan_into(state, window, cx);
+                            }
+                        });
+                    })
+                    .detach();
+                true
+            })
+    });
+}
+
+/// The window's content: title and count, the tabs, the list, the bottom line.
 struct Chrome {
     state: Entity<ListState<Sessions>>,
+    /// The "No project" tab (only when browsing, not when choosing a session for a project).
+    sort: Option<Entity<ListState<crate::sort_list::SortList>>>,
+    /// The "No project" tab is shown.
+    sorting: bool,
     title: String,
     focused: bool,
 }
@@ -633,7 +686,56 @@ impl Render for Chrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.focused {
             self.focused = true;
-            self.state.update(cx, |state, cx| state.focus(window, cx));
+            match (&self.sort, self.sorting) {
+                (Some(sort), true) => sort.update(cx, |state, cx| state.focus(window, cx)),
+                _ => self.state.update(cx, |state, cx| state.focus(window, cx)),
+            }
+        }
+        let height = (window.viewport_size().height - px(160.)).clamp(px(320.), px(600.));
+        let tabs = self.sort.as_ref().map(|sort| {
+            let waiting = sort.read(cx).delegate().waiting();
+            let loading = sort.read(cx).delegate().loading();
+            let this = cx.entity().downgrade();
+            gpui_kit::component::tab::TabBar::new("sessions-tabs")
+                .segmented()
+                .small()
+                .selected_index(if self.sorting { 0 } else { 1 })
+                .child(gpui_kit::component::tab::Tab::new().label(if loading {
+                    t("triage.tab_no_project").to_string()
+                } else {
+                    format!("{} · {waiting}", t("triage.tab_no_project"))
+                }))
+                .child(gpui_kit::component::tab::Tab::new().label(t("triage.tab_all")))
+                .on_click(move |index, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.sorting = *index == 0;
+                        this.focused = false;
+                        let _ = window;
+                        cx.notify();
+                    });
+                })
+        });
+        if let (Some(sort), true) = (&self.sort, self.sorting) {
+            let close = |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| window.close_dialog(cx);
+            return v_flex()
+                .h(height)
+                .w_full()
+                .child(
+                    h_flex()
+                        .px_4()
+                        .pt_3()
+                        .pb_2()
+                        .gap_2()
+                        .items_center()
+                        .child(div().text_base().font_semibold().child(self.title.clone()))
+                        .child(div().flex_1())
+                        .child(Button::new("all-sessions-close").ghost().small().icon(IconName::Close).tooltip(t("sessions_all.close")).on_click(close)),
+                )
+                .children(tabs.map(|tabs| div().px_4().pb_2().child(tabs)))
+                .children(crate::sort_list::back_line(sort, cx))
+                .child(div().flex_1().min_h_0().px_2().child(List::new(sort).search_placeholder(t("triage.search_placeholder"))))
+                .child(crate::sort_list::footer(sort, cx))
+                .into_any_element();
         }
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -653,7 +755,6 @@ impl Render for Chrome {
             Purpose::Pin { title, .. } => tr!("sessions_all.pin_to_name", name = title),
             Purpose::Browse => t("sessions_all.create_project").to_string(),
         };
-        let height = (window.viewport_size().height - px(160.)).clamp(px(320.), px(600.));
 
         let state = self.state.clone();
         let button = |id: &'static str, label: String, act: Act, primary: bool| {
@@ -668,6 +769,12 @@ impl Render for Chrome {
             if primary { button.primary() } else { button.outline() }
         };
         let mut buttons: Vec<Button> = Vec::new();
+        if offer.delete {
+            let state = self.state.clone();
+            buttons.push(Button::new("all-sessions-delete").outline().label(t("triage.delete_ellipsis")).on_click(move |_, window, cx| {
+                confirm_delete_one(state.clone(), window, cx);
+            }));
+        }
         if let Some((label, act)) = offer.second {
             buttons.push(button("all-sessions-second", label, act, false));
         }
@@ -706,6 +813,7 @@ impl Render for Chrome {
                             .on_click(close),
                     ),
             )
+            .children(tabs.map(|tabs| div().px_4().pb_2().child(tabs)))
             .child(
                 div()
                     .flex_1()
@@ -747,20 +855,39 @@ impl Render for Chrome {
                         .child(h_flex().gap_2().ml_auto().children(buttons)),
                 )
             })
+            .into_any_element()
     }
 }
 
-/// Open the window. `known` — what Pult knows of the sessions now.
-pub fn open(workspace: WeakEntity<Workspace>, purpose: Purpose, known: Known, window: &mut Window, cx: &mut App) {
+/// Open the window. `known` — what Pult knows of the sessions now; `sort` — for the "No project" tab (browsing
+/// only), and whether it is shown first.
+pub fn open(
+    workspace: WeakEntity<Workspace>,
+    purpose: Purpose,
+    known: Known,
+    sort: Option<(crate::triage::Known, Vec<crate::sort_list::Target>, bool)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let title = match &purpose {
-        Purpose::Browse => t("sessions_all.title").to_string(),
+        Purpose::Browse => t("triage.window_title").to_string(),
         Purpose::Pin { title, .. } => tr!("sessions_all.title_for_name", name = title),
     };
+    let sorting = sort.as_ref().is_some_and(|(_, _, first)| *first);
+    let sort = sort.map(|(known, targets, _)| {
+        let workspace = workspace.clone();
+        let state = cx.new(|cx| ListState::new(crate::sort_list::SortList::new(workspace, known, targets), window, cx).searchable(true));
+        crate::sort_list::scan_into(state.clone(), window, cx);
+        state
+    });
     let state = cx.new(|cx| ListState::new(Sessions::new(workspace, purpose, known), window, cx).searchable(true));
     scan_into(state.clone(), window, cx);
     let chrome = cx.new(|cx| {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Chrome { state: state.clone(), title, focused: false }
+        if let Some(sort) = &sort {
+            cx.observe(sort, |_, _, cx| cx.notify()).detach();
+        }
+        Chrome { state: state.clone(), sort, sorting, title, focused: false }
     });
     window.open_dialog(cx, move |dialog, _, _| {
         dialog.w(px(640.)).margin_top(px(64.)).p_0().close_button(false).child(chrome.clone())
@@ -786,6 +913,8 @@ pub struct FromSession {
     workspace: WeakEntity<Workspace>,
     session: catalog::Session,
     label: String,
+    /// The other sessions of the folder, for the project's previous ones (session, "DD.MM").
+    rest: Vec<(String, String)>,
     place: Place,
     /// Folder names of Pult's projects: a second project of the same name can't be added.
     taken: Vec<String>,
@@ -842,7 +971,8 @@ impl FromSession {
     }
 
     /// What to make, once everything is filled in: the workspace, the session, where, the names.
-    fn request(&self, cx: &App) -> Option<(WeakEntity<Workspace>, String, Place, String, String)> {
+    #[allow(clippy::type_complexity)]
+    fn request(&self, cx: &App) -> Option<(WeakEntity<Workspace>, String, Place, String, String, Vec<(String, String)>)> {
         self.ready(cx).then(|| {
             (
                 self.workspace.clone(),
@@ -850,6 +980,7 @@ impl FromSession {
                 self.place.clone(),
                 self.name.read(cx).value().trim().to_string(),
                 self.main_name.read(cx).value().trim().to_string(),
+                self.rest.clone(),
             )
         })
     }
@@ -861,7 +992,7 @@ impl FromSession {
             multiple: false,
             prompt: Some(t("common.choose").into()),
         });
-        let (workspace, session, label) = (self.workspace.clone(), self.session.clone(), self.label.clone());
+        let (workspace, session, label, rest) = (self.workspace.clone(), self.session.clone(), self.label.clone(), self.rest.clone());
         window
             .spawn(cx, async move |cx| {
                 if let Ok(Ok(Some(mut paths))) = paths.await
@@ -870,7 +1001,7 @@ impl FromSession {
                     let _ = cx.update(|window, cx| {
                         // The window is drawn again for the chosen folder.
                         window.close_dialog(cx);
-                        let _ = workspace.update(cx, |this, cx| this.open_project_from_folder(session, label, path, window, cx));
+                        let _ = workspace.update(cx, |this, cx| this.open_project_from_folder(session, label, rest, path, window, cx));
                     });
                 }
             })
@@ -1037,10 +1168,12 @@ fn suggested_name(label: &str) -> String {
 }
 
 /// Open "Project from a session" over the list.
+#[allow(clippy::too_many_arguments)]
 pub fn open_from_session(
     workspace: WeakEntity<Workspace>,
     session: catalog::Session,
     label: String,
+    rest: Vec<(String, String)>,
     place: Place,
     taken: Vec<String>,
     window: &mut Window,
@@ -1062,7 +1195,7 @@ pub fn open_from_session(
     let content = cx.new(|cx| {
         cx.observe(&name, |_, _, cx| cx.notify()).detach();
         cx.observe(&main_name, |_, _, cx| cx.notify()).detach();
-        FromSession { workspace, session, label, place, taken, name: name.clone(), main_name }
+        FromSession { workspace, session, label, rest, place, taken, name: name.clone(), main_name }
     });
     let focus_once = std::cell::Cell::new(true);
     window.open_dialog(cx, move |dialog, window, cx| {
@@ -1072,11 +1205,11 @@ pub fn open_from_session(
         }
         let content_for_ok = content.clone();
         dialog.w(px(440.)).close_button(false).child(content.clone()).on_ok(move |_, window, cx| {
-            let Some((workspace, session, place, name, main_name)) = content_for_ok.read(cx).request(cx) else {
+            let Some((workspace, session, place, name, main_name, rest)) = content_for_ok.read(cx).request(cx) else {
                 return false;
             };
             workspace
-                .update(cx, |this, cx| this.create_from_session(&session, place, &name, &main_name, window, cx))
+                .update(cx, |this, cx| this.create_from_session(&session, place, &name, &main_name, &rest, window, cx))
                 .unwrap_or(false)
         })
     });

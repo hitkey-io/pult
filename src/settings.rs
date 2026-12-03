@@ -310,7 +310,32 @@ impl SettingsView {
                 ),
         )
         .group(self.updates(cx))
+        .group(Self::service_cleaning())
         .group(Self::screen_capture())
+    }
+
+    /// "Clean service sessions by themselves": runs of Claude Code from scripts, empty starts and temporary folders go
+    /// to the Trash once a day (`trash.rs`, `workspace/sorting.rs`).
+    fn service_cleaning() -> SettingGroup {
+        let app = || crate::sync::Paths::real().app;
+        SettingGroup::new().item(
+            SettingItem::new(
+                t("triage.clean_auto_setting"),
+                SettingField::switch(
+                    move |_| {
+                        let cleaning = crate::trash::Cleaning::load(&app());
+                        cleaning.auto && cleaning.armed
+                    },
+                    move |on, _| {
+                        let mut cleaning = crate::trash::Cleaning::load(&app());
+                        cleaning.auto = on;
+                        cleaning.armed |= on;
+                        cleaning.save(&app());
+                    },
+                ),
+            )
+            .description(t("triage.clean_auto_setting_text")),
+        )
     }
 
     /// "Screen recording": whether programs in sessions may record the screen; macOS doesn't list Pult by itself,

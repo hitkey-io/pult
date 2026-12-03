@@ -459,10 +459,7 @@ impl Updater {
                 cx.notify();
             };
             // Ask again which version is the newest: one published since the last check is the one to install.
-            match cx.background_spawn(async { latest() }).await {
-                Ok(Some(fresh)) => release = fresh,
-                Ok(None) | Err(_) => {}
-            }
+            if let Ok(Some(fresh)) = cx.background_spawn(async { latest() }).await { release = fresh }
             let _ = this.update(cx, |this, cx| {
                 this.release = Some(release.clone());
                 cx.notify();
