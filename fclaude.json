@@ -1,15 +1,16 @@
 {
-  "version": "2.1.332-127",
-  "sha256": "c2b051f3b8ffe5dcad4e5efaecc15eb7ec8f3d808b9490ff13453e049c5ad240",
-  "size": 4905458,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-127/fclaude-macos.zip",
+  "version": "2.1.332-156",
+  "sha256": "f255597afbd0e2e3cbe8c4b4377d906c5156b8fb6f6124143157885063722e15",
+  "size": 4890438,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-156/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Standalone agent runs in git worktrees",
-    "The standalone agent plans and can leave plan mode; /rewind restores the code after turns the installed CLI answered too",
-    "Palette parity with Claude Code 2.1.332: selection never falls out while scrolling, /init first while the project has no CLAUDE.md",
-    "Fuckmode signs with the claude.ai subscription from Claude Code's keychain (expired tokens refresh in memory; own `fclaude login` for machines without Claude Code)",
-    "Skill commands send their SKILL.md body to the model; API errors show on screen",
-    "Trust dialog no longer self-declines on buffered keys from a killed previous instance"
+    "/context in the standalone agent is drawn by the program and no longer leaves the installed claude on the screen",
+    "The token counter of a running turn counts the tokens the API reports",
+    "A running shell command is shown whole, with the hint about running it in the background",
+    "The list of commands starts with /add-dir and has one line per row; a command nothing matches says so",
+    "/model and /status wrap their rows as Claude Code does",
+    "The launch hint of the effort level stays under the mode row while a turn runs",
+    "With the agents view switched off, /background is not listed and --bg is refused"
   ]
 }
