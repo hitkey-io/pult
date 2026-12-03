@@ -1,0 +1,1 @@
+The "No project" count and the sidebar badge show how many folders wait in the list, not how many sessions are inside them
