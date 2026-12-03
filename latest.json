@@ -1,10 +1,13 @@
 {
-  "version": "0.6.2",
-  "sha256": "d59e836480284ea6356f8dd022f61d23e3d11c889efcb49d05fc6476abeb8563",
-  "size": 16547112,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.6.2/Pult-0.6.2.dmg",
+  "version": "0.7.0",
+  "sha256": "5da18ab92e28fa9227db41f5252aa6cc24134564cd848b36593acf34dc2ba93a",
+  "size": 16765414,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.7.0/Pult-0.7.0.dmg",
   "notes": [
-    "A session stays the project's one session: the left arrow in Claude Code no longer moves it to the background under another id",
-    "Sessions that never got a message are no longer listed among the folder's sessions"
+    "Sort sessions: sessions that belong to no project wait in the sidebar, grouped by folder — make a project of them, put them into a project, or delete them",
+    "Sessions that ran in a project's folder join its previous sessions by themselves",
+    "Service sessions (runs from scripts, empty ones, temporary folders) are cleaned apart, and once a day by themselves if you keep it on",
+    "Deleted sessions go to the Trash and are deleted on your other computers too",
+    "A session open in another window can be continued here: Pult closes it there and opens it in its own terminal"
   ]
 }
