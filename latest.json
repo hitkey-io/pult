@@ -1,12 +1,13 @@
 {
-  "version": "0.7.1",
-  "sha256": "149027dae2b843aad5ff11cbf09fdb5a803bc54fe0abe2b7e0f9137c37637a80",
-  "size": 16848745,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.7.1/Pult-0.7.1.dmg",
+  "version": "0.7.2",
+  "sha256": "39a9ecc929d7be1bf7f33f4ef134c207b33f9388c88709388e441fa1bd36fd32",
+  "size": 16850179,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.7.2/Pult-0.7.2.dmg",
   "notes": [
-    "The Sessions window is simpler: every row looks the same, with the number of sessions and the date on the right",
-    "No search when sorting sessions; inside a folder a path line takes you back",
-    "Right-click a row for its commands; Delete removes the selected folder or session",
-    "\"No project | All\" is a button group you can switch with the keyboard"
+    "Pult never deletes sessions by itself: automatic cleaning of service sessions is removed, and deletions made on another computer no longer delete anything here",
+    "A pinned session, one kept among a project's previous sessions (on any computer) and a running one can't be deleted, from any window",
+    "If the Trash refuses, nothing is deleted: every file stays in its place",
+    "Every deletion is written to a journal in Pult's data folder",
+    "A pinned session whose conversation was deleted is no longer started again as an empty one"
   ]
 }
