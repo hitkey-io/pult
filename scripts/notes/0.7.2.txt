@@ -1,0 +1,5 @@
+Pult never deletes sessions by itself: automatic cleaning of service sessions is removed, and deletions made on another computer no longer delete anything here
+A pinned session, one kept among a project's previous sessions (on any computer) and a running one can't be deleted, from any window
+If the Trash refuses, nothing is deleted: every file stays in its place
+Every deletion is written to a journal in Pult's data folder
+A pinned session whose conversation was deleted is no longer started again as an empty one
