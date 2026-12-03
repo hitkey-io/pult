@@ -3325,6 +3325,7 @@ impl Workspace {
                         .flat_map(|key| match key {
                             "down" => b"\x1b[B".to_vec(),
                             "up" => b"\x1b[A".to_vec(),
+                            "left" => b"\x1b[D".to_vec(),
                             "enter" => b"\r".to_vec(),
                             "esc" => b"\x1b".to_vec(),
                             other => other.as_bytes().to_vec(),

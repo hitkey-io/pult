@@ -359,8 +359,15 @@ pub fn launch(args: Vec<String>) -> Launch {
         launch.env.retain(|(name, _)| name != NO_FLICKER);
         launch.env.push((NO_FLICKER.to_string(), "1".to_string()));
     }
+    launch.env.retain(|(name, _)| name != NO_AGENT_VIEW);
+    launch.env.push((NO_AGENT_VIEW.to_string(), "1".to_string()));
     launch
 }
+
+/// Claude Code's agent view off (`disableAgentView`): no ← for agents, `/background`, `--bg`, on-demand daemon.
+/// One ← on an empty input line otherwise sends the session to a background job under a new id, and the project's
+/// session in Pult stops being the one the person talks to. Pult runs the sessions itself, so it needs none of that.
+const NO_AGENT_VIEW: &str = "CLAUDE_CODE_DISABLE_AGENT_VIEW";
 
 /// Forces Claude Code's fullscreen renderer. Claude Code turns fullscreen off for the whole Mac after two launches
 /// that died before their first frame — and Pult closes sessions that are still starting (pause, quit, restart),
@@ -893,7 +900,10 @@ pub fn transcript_count(project: &Path) -> usize {
         .unwrap_or(0)
 }
 
-/// The folder's transcripts, newest first.
+/// Transcripts smaller than this are checked for having a message at all.
+const EMPTY_BELOW: u64 = 64 << 10;
+
+/// The folder's transcripts with a conversation in them, newest first.
 pub fn transcripts(project: &Path) -> Vec<Transcript> {
     let Ok(entries) = fs::read_dir(transcripts_dir(project)) else {
         return Vec::new();
@@ -907,7 +917,9 @@ pub fn transcripts(project: &Path) -> Vec<Transcript> {
             }
             let id = path.file_stem()?.to_string_lossy().into_owned();
             let meta = entry.metadata().ok()?;
-            if meta.len() == 0 {
+            // A session started and never written to holds only its name: nothing to return to, and Claude Code
+            // can't resume it. Only small files are opened to check — a conversation is never that small.
+            if meta.len() == 0 || (meta.len() < EMPTY_BELOW && !has_conversation(&path)) {
                 return None;
             }
             Some(Transcript {
@@ -1072,6 +1084,13 @@ mod activity_tests {
         assert!(env.claude.exists());
         let launch = launch(launch_args(Start::Resume, "x", "y", "{}", None));
         assert_eq!(launch.program, env.claude, "the terminal runs claude itself, not a shell around it");
+    }
+
+    #[test]
+    fn every_session_runs_without_claude_codes_agent_view() {
+        let launch = launch(launch_args(Start::Resume, "x", "y", "{}", None));
+        let set: Vec<&str> = launch.env.iter().filter(|(name, _)| name == NO_AGENT_VIEW).map(|(_, value)| value.as_str()).collect();
+        assert_eq!(set, ["1"], "one ← must not move the session to a background job under another id");
     }
 
     #[test]
