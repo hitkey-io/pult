@@ -33,7 +33,7 @@ use gpui_kit::{
 };
 
 use crate::actions::{
-    AddFolders, AllSessions, ClearTerminal, CloneSubproject, CopyPath, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
+    AddFolders, AllSessions, SortSessions, ClearTerminal, CloneSubproject, CopyPath, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
     RemoveProject, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseGlm, ZoomIn,
     ZoomOut, ZoomReset,
 };
@@ -2611,6 +2611,10 @@ impl Workspace {
         dialogs::open_add_folders(cx.entity().downgrade(), root, candidates, window, cx);
     }
 
+    fn sort_sessions_action(&mut self, _: &SortSessions, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_sessions_window(true, window, cx);
+    }
+
     fn all_sessions(&mut self, _: &AllSessions, window: &mut Window, cx: &mut Context<Self>) {
         self.open_sessions_window(self.waiting_sessions() > 0, window, cx);
     }
@@ -4034,23 +4038,10 @@ impl Workspace {
         // "Sort sessions" — only while some session belongs to no project; the count is its badge.
         let waiting = self.waiting_sessions();
         let sort_sessions = (waiting > 0).then(|| {
-            let workspace = cx.entity().downgrade();
-            let (background, foreground) = (cx.theme().foreground, cx.theme().background);
             SidebarMenuItem::new(t("triage.menu_item"))
                 .icon(Icon::new(AssetIcon::Inbox))
-                .suffix(move |_: &mut Window, _: &mut gpui_kit::App| {
-                    div()
-                        .px_1p5()
-                        .rounded_full()
-                        .bg(background)
-                        .text_xs()
-                        .text_color(foreground)
-                        .child(waiting.to_string())
-                        .into_any_element()
-                })
-                .on_click(move |_, window, cx| {
-                    let _ = workspace.update(cx, |this, cx| this.open_sessions_window(true, window, cx));
-                })
+                .suffix(move |_: &mut Window, cx: &mut gpui_kit::App| crate::all_sessions::badge(&waiting.to_string(), cx))
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(SortSessions), cx))
         });
 
         Sidebar::new("projects")
@@ -5549,6 +5540,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::new_project))
             .on_action(cx.listener(Self::add_folders))
             .on_action(cx.listener(Self::all_sessions))
+            .on_action(cx.listener(Self::sort_sessions_action))
             .on_action(cx.listener(Self::toggle_pause))
             .on_action(cx.listener(Self::restart_current))
             .on_action(cx.listener(Self::pause_others))

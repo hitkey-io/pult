@@ -6,6 +6,7 @@
 //! The list is GPUI Kit's `List` (search, groups, one row height, keyboard). The "Project from a session" window
 //! opens over it; cancelling it returns to the list on the same row.
 
+use gpui_kit::base::Selectable as _;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -14,6 +15,7 @@ use std::{
 
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _, StyledExt as _, WindowExt as _,
+    menu::ContextMenuExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     dialog::{DialogAction, DialogClose},
@@ -263,9 +265,14 @@ impl Sessions {
 
     /// What the selected session offers: the main action, a second one, or why there is none.
     fn offer(&self) -> Offer {
-        let Some(row) = self.selected_row() else {
-            return Offer::default();
-        };
+        match self.selected_row() {
+            Some(row) => self.offer_for(row),
+            None => Offer::default(),
+        }
+    }
+
+    /// What a session offers, for the bottom line and its right-click menu.
+    fn offer_for(&self, row: &Row) -> Offer {
         if row.elsewhere {
             return Offer { why: Some((t("sessions_all.close_other_window").into(), true)), ..Offer::default() };
         }
@@ -422,6 +429,31 @@ impl ListDelegate for Sessions {
             }
         };
         let full = format!("{}. {}", row.label, text);
+        let selected = self.selected.as_deref() == Some(row.session.id.as_str());
+        let offer = self.offer_for(row);
+        let (right, id) = (cx.entity().downgrade(), row.session.id.clone());
+        let entity = cx.entity();
+        let menu = move |menu: gpui_kit::component::menu::PopupMenu, _: &mut Window, _: &mut Context<gpui_kit::component::menu::PopupMenu>| {
+            let mut menu = menu;
+            for (label, act) in offer.main.iter().chain(offer.second.iter()).cloned() {
+                let entity = entity.clone();
+                menu = menu.item(gpui_kit::component::menu::PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    let act = act.clone();
+                    entity.update(cx, |state, cx| {
+                        state.delegate_mut().run(act, window, cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            if offer.delete {
+                let entity = entity.clone();
+                menu = menu.separator().item(
+                    gpui_kit::component::menu::PopupMenuItem::new(t("triage.delete_ellipsis"))
+                        .on_click(move |_, window, cx| confirm_delete_one(entity.clone(), window, cx)),
+                );
+            }
+            menu
+        };
         Some(
             ListItem::new(SharedString::from(format!("session-{}", row.session.id)))
                 .py_1p5()
@@ -430,8 +462,19 @@ impl ListDelegate for Sessions {
                     let count = event.click_count;
                     let _ = state.update(cx, |state, _| state.delegate_mut().pressed = Some(count));
                 })
+                // A right click selects the row first: the menu acts on the selection.
+                .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                    let _ = right.update(cx, |state, cx| {
+                        state.delegate_mut().selected = Some(id.clone());
+                        let path = state.delegate().selection_path();
+                        state.set_selected_index(path, window, cx);
+                        cx.notify();
+                    });
+                })
+                .map(|this| selection_border(this, selected, cx))
                 .child(
                     v_flex()
+                        .id(SharedString::from(format!("row-{}", row.session.id)))
                         .w_full()
                         .min_w_0()
                         .gap_0p5()
@@ -448,7 +491,7 @@ impl ListDelegate for Sessions {
                                         .when(row.service, |this| this.font_normal().text_color(muted))
                                         .child(row.label.clone()),
                                 )
-                                .child(div().flex_none().text_xs().text_color(muted).child(row.when.clone())),
+                                .child(div().flex_none().text_sm().text_color(muted).child(row.when.clone())),
                         )
                         .child(
                             h_flex()
@@ -465,7 +508,8 @@ impl ListDelegate for Sessions {
                                         .child(div().min_w_0().truncate().child(text)),
                                 )
                                 .children(mark),
-                        ),
+                        )
+                        .context_menu(menu),
                 ),
         )
     }
@@ -576,7 +620,14 @@ impl ListDelegate for Sessions {
     }
 }
 
-fn badge(text: &str, cx: &App) -> gpui_kit::AnyElement {
+/// The selected row keeps an outline even when the list has no focus: the list's own fill alone is too faint.
+/// The outline is the row's own border (transparent when not selected, so rows don't shift).
+pub(crate) fn selection_border(item: ListItem, selected: bool, cx: &App) -> ListItem {
+    let color = if selected { cx.theme().list_active_border } else { gpui_kit::transparent_black() };
+    item.rounded(cx.theme().radius).border_1().border_color(color)
+}
+
+pub(crate) fn badge(text: &str, cx: &App) -> gpui_kit::AnyElement {
     div()
         .flex_none()
         .px_1p5()
@@ -671,15 +722,61 @@ fn confirm_delete_one(state: Entity<ListState<Sessions>>, window: &mut Window, c
     });
 }
 
-/// The window's content: title and count, the tabs, the list, the bottom line.
+/// The window's content: title and count, the list, the bottom line.
 struct Chrome {
     state: Entity<ListState<Sessions>>,
-    /// The "No project" tab (only when browsing, not when choosing a session for a project).
+    /// The "No project" list (browsing only, not when a session is chosen for a project).
     sort: Option<Entity<ListState<crate::sort_list::SortList>>>,
-    /// The "No project" tab is shown.
+    /// "No project" is shown, not "All".
     sorting: bool,
     title: String,
     focused: bool,
+}
+
+/// Show "No project" (`sorting`) or "All"; the list shown takes the focus on the next frame.
+fn switch_tab(chrome: &WeakEntity<Chrome>, sorting: bool, cx: &mut App) {
+    let _ = chrome.update(cx, |chrome, cx| {
+        chrome.sorting = sorting;
+        chrome.focused = false;
+        cx.notify();
+    });
+}
+
+impl Chrome {
+    /// Two equal segments over the whole width: "No project 88" | "All 112".
+    fn tabs(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let sort = self.sort.as_ref()?;
+        let sort_list = sort.read(cx).delegate();
+        let waiting = (!sort_list.loading()).then(|| sort_list.waiting());
+        let all = self.state.read(cx).delegate();
+        let total = (!all.loading && all.error.is_none()).then(|| all.shown_total());
+        let label = |name: &str, value: Option<usize>| match value {
+            Some(value) => format!("{name} · {value}"),
+            None => name.to_string(),
+        };
+        let this = cx.entity().downgrade();
+        Some(
+            div()
+                .px_5()
+                .pb_2()
+                .child(
+                    // The same control as every other two-way choice in Pult ("Claude | GLM", "Normal | Fuckmode").
+                    gpui_kit::component::button::ButtonGroup::new("sessions-tabs")
+                        .outline()
+                        // Each button switches by itself: the group's own callback hears only the mouse, so Enter and
+                        // Space on a focused button would do nothing.
+                        .child(Button::new("sessions-tab-sort").label(label(t("triage.tab_no_project"), waiting)).selected(self.sorting).on_click({
+                            let this = this.clone();
+                            move |_, _, cx| switch_tab(&this, true, cx)
+                        }))
+                        .child(Button::new("sessions-tab-all").label(label(t("triage.tab_all"), total)).selected(!self.sorting).on_click({
+                            let this = this.clone();
+                            move |_, _, cx| switch_tab(&this, false, cx)
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
 }
 
 impl Render for Chrome {
@@ -692,53 +789,39 @@ impl Render for Chrome {
             }
         }
         let height = (window.viewport_size().height - px(160.)).clamp(px(320.), px(600.));
-        let tabs = self.sort.as_ref().map(|sort| {
-            let waiting = sort.read(cx).delegate().waiting();
-            let loading = sort.read(cx).delegate().loading();
-            let this = cx.entity().downgrade();
-            gpui_kit::component::tab::TabBar::new("sessions-tabs")
-                .segmented()
-                .small()
-                .selected_index(if self.sorting { 0 } else { 1 })
-                .child(gpui_kit::component::tab::Tab::new().label(if loading {
-                    t("triage.tab_no_project").to_string()
-                } else {
-                    format!("{} · {waiting}", t("triage.tab_no_project"))
-                }))
-                .child(gpui_kit::component::tab::Tab::new().label(t("triage.tab_all")))
-                .on_click(move |index, window, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.sorting = *index == 0;
-                        this.focused = false;
-                        let _ = window;
-                        cx.notify();
-                    });
-                })
-        });
-        if let (Some(sort), true) = (&self.sort, self.sorting) {
-            let close = |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| window.close_dialog(cx);
+        let tabs = self.tabs(cx);
+        let close = |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| window.close_dialog(cx);
+        let header = |title: String| {
+            h_flex()
+                .px_5()
+                .pt_4()
+                .pb_3()
+                .gap_2()
+                .items_center()
+                .child(div().text_base().font_semibold().child(title))
+                .child(div().flex_1())
+                .child(Button::new("all-sessions-close").ghost().small().icon(IconName::Close).tooltip(t("sessions_all.close")).on_click(close))
+        };
+        if let (Some(sort), true) = (self.sort.clone(), self.sorting) {
+            let delete = {
+                let sort = sort.clone();
+                move |event: &gpui_kit::KeyDownEvent, window: &mut Window, cx: &mut App| {
+                    if matches!(event.keystroke.key.as_str(), "backspace" | "delete") {
+                        crate::sort_list::delete_key(&sort, window, cx);
+                    }
+                }
+            };
             return v_flex()
                 .h(height)
                 .w_full()
-                .child(
-                    h_flex()
-                        .px_4()
-                        .pt_3()
-                        .pb_2()
-                        .gap_2()
-                        .items_center()
-                        .child(div().text_base().font_semibold().child(self.title.clone()))
-                        .child(div().flex_1())
-                        .child(Button::new("all-sessions-close").ghost().small().icon(IconName::Close).tooltip(t("sessions_all.close")).on_click(close)),
-                )
-                .children(tabs.map(|tabs| div().px_4().pb_2().child(tabs)))
-                .children(crate::sort_list::back_line(sort, cx))
-                .child(div().flex_1().min_h_0().px_2().child(List::new(sort).search_placeholder(t("triage.search_placeholder"))))
-                .child(crate::sort_list::footer(sort, cx))
+                .child(header(self.title.clone()))
+                .children(tabs)
+                .children(crate::sort_list::back_line(&sort, cx))
+                .child(div().flex_1().min_h_0().px_2().on_key_down(delete).child(List::new(&sort)))
+                .child(crate::sort_list::footer(&sort, cx))
                 .into_any_element();
         }
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
+        let muted = cx.theme().muted_foreground;
         let delegate = self.state.read(cx).delegate();
         let count = if delegate.loading || delegate.error.is_some() {
             String::new()
@@ -789,31 +872,13 @@ impl Render for Chrome {
                 state.update(cx, |state, cx| set_show_service(state, show, window, cx));
             }
         };
-        let close = |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| window.close_dialog(cx);
-
+        // With tabs the counts are on them; alone (choosing a session for a project) the count is by the title.
+        let title = if tabs.is_some() || count.is_empty() { self.title.clone() } else { format!("{} · {count}", self.title) };
         v_flex()
             .h(height)
             .w_full()
-            .child(
-                h_flex()
-                    .px_4()
-                    .pt_3()
-                    .pb_2()
-                    .gap_2()
-                    .items_center()
-                    .child(div().text_base().font_semibold().child(self.title.clone()))
-                    .child(div().text_sm().text_color(muted).child(count))
-                    .child(div().flex_1())
-                    .child(
-                        Button::new("all-sessions-close")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Close)
-                            .tooltip(t("sessions_all.close"))
-                            .on_click(close),
-                    ),
-            )
-            .children(tabs.map(|tabs| div().px_4().pb_2().child(tabs)))
+            .child(header(title))
+            .children(tabs)
             .child(
                 div()
                     .flex_1()
@@ -824,7 +889,7 @@ impl Render for Chrome {
             .when(!empty_computer, |this| {
                 this.child(
                     h_flex()
-                        .px_4()
+                        .px_5()
                         .py_3()
                         .gap_3()
                         .flex_wrap()
@@ -844,11 +909,14 @@ impl Render for Chrome {
                                 .when_some(offer.why, |this, (why, window_icon)| {
                                     this.child(
                                         h_flex()
+                                            .items_start()
                                             .gap_1()
                                             .text_xs()
                                             .text_color(muted)
-                                            .when(window_icon, |this| this.child(Icon::new(AssetIcon::AppWindow).xsmall()))
-                                            .child(why),
+                                            .when(window_icon, |this| {
+                                                this.child(Icon::new(AssetIcon::AppWindow).xsmall().flex_none().mt_0p5())
+                                            })
+                                            .child(div().flex_1().min_w_0().child(why)),
                                     )
                                 }),
                         )
@@ -859,7 +927,7 @@ impl Render for Chrome {
     }
 }
 
-/// Open the window. `known` — what Pult knows of the sessions now; `sort` — for the "No project" tab (browsing
+/// Open the window. `known` — what Pult knows of the sessions now; `sort` — for the "No project" view (browsing
 /// only), and whether it is shown first.
 pub fn open(
     workspace: WeakEntity<Workspace>,
@@ -876,11 +944,13 @@ pub fn open(
     let sorting = sort.as_ref().is_some_and(|(_, _, first)| *first);
     let sort = sort.map(|(known, targets, _)| {
         let workspace = workspace.clone();
-        let state = cx.new(|cx| ListState::new(crate::sort_list::SortList::new(workspace, known, targets), window, cx).searchable(true));
+        let state = cx.new(|cx| ListState::new(crate::sort_list::SortList::new(workspace, known, targets), window, cx));
         crate::sort_list::scan_into(state.clone(), window, cx);
         state
     });
-    let state = cx.new(|cx| ListState::new(Sessions::new(workspace, purpose, known), window, cx).searchable(true));
+    // Search only where a session is picked out of all of them for a project; browsing has none (owner's call).
+    let searchable = matches!(purpose, Purpose::Pin { .. });
+    let state = cx.new(|cx| ListState::new(Sessions::new(workspace, purpose, known), window, cx).searchable(searchable));
     scan_into(state.clone(), window, cx);
     let chrome = cx.new(|cx| {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();

@@ -19,7 +19,7 @@ use gpui_kit::component::{
     h_flex,
     input::Escape as InputEscape,
     list::{ListDelegate, ListItem, ListState},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     notification::Notification,
     v_flex,
 };
@@ -170,9 +170,9 @@ impl SortList {
                     })
                     .map(|(index, _)| Item::Group(index))
                     .collect();
-                sections.push((t("triage.section_no_project").into(), groups));
+                sections.push((SharedString::default(), groups));
                 if !self.sorted.junk.is_empty() && self.query.is_empty() {
-                    sections.push((t("triage.section_more").into(), vec![Item::Junk]));
+                    sections.push((SharedString::from("junk"), vec![Item::Junk]));
                 }
             }
         }
@@ -258,9 +258,6 @@ impl SortList {
 
 /// The title of a group: the folder's name; one session — its own title.
 fn group_title(group: &Group) -> String {
-    if group.sessions.len() == 1 {
-        return group.sessions[0].label().map(str::to_string).unwrap_or_else(|| t("sessions_all.no_messages").into());
-    }
     match &group.place {
         Place::Folder(path) | Place::Gone(path) | Place::Split(_, path) => {
             path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
@@ -300,9 +297,17 @@ impl ListDelegate for SortList {
         self.sections.get(section).map_or(0, |(_, items)| items.len())
     }
 
+    // Every section header has one height (the list sizes them alike): a gap, with a hairline above the clutter.
     fn render_section_header(&mut self, section: usize, _: &mut Window, cx: &mut Context<ListState<Self>>) -> Option<impl IntoElement> {
-        let (title, _) = self.sections.get(section)?;
-        Some(div().px_3().pt_2().pb_1().text_xs().text_color(cx.theme().muted_foreground).child(title.clone()))
+        let divider = self.sections.get(section).is_some_and(|(title, _)| title.as_ref() == "junk");
+        Some(
+            div()
+                .h_3()
+                .px_3()
+                .flex()
+                .items_center()
+                .when(divider, |this| this.child(div().w_full().h(px(1.)).bg(cx.theme().border))),
+        )
     }
 
     fn render_item(&mut self, ix: IndexPath, _: &mut Window, cx: &mut Context<ListState<Self>>) -> Option<ListItem> {
@@ -310,45 +315,34 @@ impl ListDelegate for SortList {
         let theme = cx.theme();
         let (muted, foreground) = (theme.muted_foreground, theme.foreground);
         let now = SystemTime::now();
-        let (id, title, number, date, who, text, mark, icon): (
-            String,
-            String,
-            Option<String>,
-            String,
-            Option<&'static str>,
-            String,
-            Option<String>,
-            Option<Icon>,
-        ) = match item {
+        // Title, a short state, the trailing facts; and one muted line under them.
+        let (id, title, mark, facts, who, text): (String, String, Option<String>, String, Option<&'static str>, String) = match item {
             Item::Group(index) => {
                 let group = &self.sorted.groups[index];
-                let newest = group.newest();
-                let (who, text) = said(newest);
+                let (who, text) = said(group.newest());
                 let mark = match &group.place {
                     Place::Gone(_) => Some(t("triage.folder_gone").to_string()),
-                    Place::Split(name, _) => Some(tr!("triage.split_hint", name = name)),
+                    Place::Split(..) => Some(t("triage.split_hint").to_string()),
                     _ => None,
                 };
-                (
-                    format!("group-{index}"),
-                    group_title(group),
-                    Some(count(group.sessions.len() as u64, "triage.sessions")),
-                    crate::all_sessions::when(newest.modified, now),
-                    who,
-                    text,
-                    mark,
-                    None,
-                )
+                let facts = format!(
+                    "{} · {}",
+                    count(group.sessions.len() as u64, "triage.sessions"),
+                    crate::all_sessions::when(group.newest().modified, now)
+                );
+                (format!("group-{index}"), group_title(group), mark, facts, who, text)
             }
             Item::Junk => (
                 "junk".into(),
                 t("triage.junk_title").to_string(),
-                Some(self.sorted.junk.len().to_string()),
-                crate::sync::size_label(self.sorted.junk_bytes()),
+                None,
+                format!(
+                    "{} · {}",
+                    count(self.sorted.junk.len() as u64, "triage.sessions"),
+                    crate::sync::size_label(self.sorted.junk_bytes())
+                ),
                 None,
                 t("triage.junk_text").to_string(),
-                None,
-                Some(Icon::new(AssetIcon::Brush)),
             ),
             Item::Session(index) => {
                 let session = &self.inside()?.sessions[index];
@@ -357,60 +351,61 @@ impl ListDelegate for SortList {
                 (
                     format!("session-{}", session.id),
                     session.label().map(str::to_string).unwrap_or_else(|| t("sessions_all.no_messages").into()),
-                    None,
+                    running.then(|| t("sessions_all.open_elsewhere").to_string()),
                     crate::all_sessions::when(session.modified, now),
                     who,
                     text,
-                    running.then(|| t("sessions_all.open_elsewhere").to_string()),
-                    None,
                 )
             }
         };
-        let state = cx.entity().downgrade();
-        let accessible = format!("{title}. {text}");
-        Some(
-            ListItem::new(SharedString::from(id))
-                .py_1p5()
-                .accessibility_label(accessible)
-                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                    let clicks = event.click_count;
-                    let _ = state.update(cx, |state, _| state.delegate_mut().pressed = Some(clicks));
-                })
-                .child(
-                    v_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .gap_2()
-                                .when_some(icon, |this, icon| this.child(icon.xsmall().text_color(muted)))
-                                .child(div().flex_shrink_1().min_w_0().truncate().font_medium().child(title))
-                                .when_some(number, |this, number| this.child(div().flex_none().text_xs().text_color(muted).child(number)))
-                                .child(div().flex_1())
-                                .child(div().flex_none().text_xs().text_color(muted).child(date)),
-                        )
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .gap_3()
-                                .text_sm()
-                                .text_color(muted)
-                                .child(
-                                    h_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .when_some(who, |this, who| this.child(div().flex_none().font_medium().child(who)))
-                                        .child(div().min_w_0().truncate().child(text)),
-                                )
-                                .when_some(mark, |this, mark| {
-                                    this.child(div().flex_none().text_xs().text_color(foreground).child(mark))
-                                }),
-                        ),
-                ),
-        )
+        let selected = self.selected == Some(item);
+        let menu = row_menu(cx.entity(), item, self);
+        let (state, right) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let row = ListItem::new(SharedString::from(id))
+            .py_1p5()
+            .accessibility_label(format!("{title}. {text}"))
+            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                let clicks = event.click_count;
+                let _ = state.update(cx, |state, _| state.delegate_mut().pressed = Some(clicks));
+            })
+            // A right click selects the row first: its menu acts on that row.
+            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                let _ = right.update(cx, |state, cx| {
+                    state.delegate_mut().selected = Some(item);
+                    let path = state.delegate().selection_path();
+                    state.set_selected_index(path, window, cx);
+                    cx.notify();
+                });
+            })
+            .child(
+                v_flex()
+                    .id(SharedString::from(format!("row-{item:?}")))
+                    .w_full()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(div().flex_shrink_1().min_w_0().truncate().font_medium().child(title))
+                            .when_some(mark, |this, mark| this.child(crate::all_sessions::badge(&mark, cx)))
+                            .child(div().flex_1())
+                            .child(div().flex_none().text_sm().text_color(muted).child(facts)),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap_1()
+                            .text_sm()
+                            .text_color(muted)
+                            .when_some(who, |this, who| this.child(div().flex_none().font_medium().child(who)))
+                            .child(div().min_w_0().truncate().child(text)),
+                    )
+                    .context_menu(menu),
+            );
+        let _ = foreground;
+        Some(crate::all_sessions::selection_border(row, selected, cx))
     }
 
     fn render_empty(&mut self, _: &mut Window, cx: &mut Context<ListState<Self>>) -> impl IntoElement {
@@ -462,6 +457,109 @@ impl ListDelegate for SortList {
             Some(_) => create(cx.entity(), window, cx),
             None => {}
         }
+    }
+}
+
+/// Projects in a "To project" menu: the one of the same folder first, a split project as a submenu.
+fn targets_menu(
+    menu: PopupMenu,
+    targets: &[Target],
+    first: Option<usize>,
+    state: &Entity<ListState<SortList>>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let mut menu = menu;
+    let mut order: Vec<usize> = (0..targets.len()).collect();
+    if let Some(first) = first {
+        order.retain(|&index| index != first);
+        order.insert(0, first);
+    }
+    for (position, index) in order.into_iter().enumerate() {
+        let target = targets[index].clone();
+        let same = Some(index) == first;
+        if target.subs.is_empty() {
+            let (state, key) = (state.clone(), target.key.clone().unwrap_or_default());
+            let title = target.title.clone();
+            let label = if same { tr!("triage.same_folder", name = target.title) } else { target.title.clone() };
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                put_into(state.clone(), key.clone(), title.clone(), window, cx);
+            }));
+        } else {
+            let (subs, state) = (target.subs.clone(), state.clone());
+            menu = menu.submenu(target.title.clone(), window, cx, move |menu, _, _| {
+                let mut menu = menu;
+                for (key, title) in &subs {
+                    let (state, key, title) = (state.clone(), key.clone(), title.clone());
+                    menu = menu.item(PopupMenuItem::new(title.clone()).on_click(move |_, window, cx| {
+                        put_into(state.clone(), key.clone(), title.clone(), window, cx);
+                    }));
+                }
+                menu
+            });
+        }
+        if same && position == 0 {
+            menu = menu.separator();
+        }
+    }
+    menu
+}
+
+/// The right-click menu of a row: the bottom line's commands, for that row, and "Show in Finder".
+fn row_menu(
+    state: Entity<ListState<SortList>>,
+    item: Item,
+    list: &SortList,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    let targets = list.targets().to_vec();
+    let group = match item {
+        Item::Group(index) => list.sorted.groups.get(index),
+        Item::Session(_) => list.inside(),
+        Item::Junk => None,
+    };
+    let folder = group.and_then(|group| match &group.place {
+        Place::Folder(path) | Place::Split(_, path) => Some(path.clone()),
+        Place::Home => dirs::home_dir(),
+        _ => None,
+    });
+    let first = group.and_then(|group| group.place.path()).and_then(|path| targets.iter().position(|target| triage::within(path, &target.folder)));
+    let running = match item {
+        Item::Session(index) => {
+            list.inside().and_then(|group| group.sessions.get(index)).is_some_and(|session| list.known.live.contains(&session.id))
+        }
+        Item::Group(index) => {
+            list.sorted.groups.get(index).is_some_and(|group| group.sessions.iter().all(|session| list.known.live.contains(&session.id)))
+        }
+        Item::Junk => false,
+    };
+    move |menu, window, cx| {
+        if item == Item::Junk {
+            let state = state.clone();
+            return menu.item(PopupMenuItem::new(t("triage.clean_ellipsis")).on_click(move |_, window, cx| confirm_clean(state.clone(), window, cx)));
+        }
+        let create_state = state.clone();
+        let mut menu = menu.item(PopupMenuItem::new(t("sessions_all.create_project")).on_click(move |_, window, cx| create(create_state.clone(), window, cx)));
+        if !targets.is_empty() {
+            let (targets, state) = (targets.clone(), state.clone());
+            menu = menu.submenu(t("triage.into_project"), window, cx, move |menu, window, cx| targets_menu(menu, &targets, first, &state, window, cx));
+        }
+        if let Some(folder) = folder.clone() {
+            menu = menu.item(PopupMenuItem::new(t("triage.show_in_finder")).on_click(move |_, _, _| {
+                let _ = std::process::Command::new("/usr/bin/open").arg(&folder).status();
+            }));
+        }
+        let delete_state = state.clone();
+        menu.separator()
+            .item(PopupMenuItem::new(t("triage.delete_ellipsis")).disabled(running).on_click(move |_, window, cx| confirm_delete(delete_state.clone(), window, cx)))
+    }
+}
+
+/// Delete or Backspace on the list: "Delete…" (or "Clean…") for the selection.
+pub fn delete_key(state: &Entity<ListState<SortList>>, window: &mut Window, cx: &mut App) {
+    if state.read(cx).delegate().junk_selected() {
+        confirm_clean(state.clone(), window, cx);
+    } else if state.read(cx).delegate().delete_blocked().is_none() {
+        confirm_delete(state.clone(), window, cx);
     }
 }
 
@@ -752,7 +850,7 @@ impl Render for Clean {
                             .child(div().child(crate::sync::size_label(self.bytes))),
                     ),
             )
-            .child(div().text_xs().text_color(muted).child(t("triage.clean_where")))
+            .child(div().text_sm().text_color(muted).child(t("triage.clean_where")))
             .child(Checkbox::new("clean-auto").label(t("triage.clean_auto")).checked(self.auto).on_click(toggle))
             .child(
                 h_flex()
@@ -775,7 +873,7 @@ pub fn footer(state: &Entity<ListState<SortList>>, cx: &App) -> gpui_kit::AnyEle
         let done = busy.done.load(Ordering::Relaxed);
         let value = if busy.total == 0 { 0. } else { done as f32 * 100. / busy.total as f32 };
         return h_flex()
-            .px_4()
+            .px_5()
             .py_3()
             .gap_3()
             .border_t_1()
@@ -791,11 +889,7 @@ pub fn footer(state: &Entity<ListState<SortList>>, cx: &App) -> gpui_kit::AnyEle
     }
     let selected = delegate.has_selection();
     let junk = delegate.junk_selected();
-    let why: Option<String> = if junk {
-        Some(t("triage.junk_why").to_string())
-    } else {
-        delegate.delete_blocked()
-    };
+    let why: Option<String> = if junk { None } else { delegate.delete_blocked() };
     let mut buttons: Vec<gpui_kit::AnyElement> = Vec::new();
     if junk {
         let state = state.clone();
@@ -824,43 +918,7 @@ pub fn footer(state: &Entity<ListState<SortList>>, cx: &App) -> gpui_kit::AnyEle
             .label(t("triage.into_project"))
             .dropdown_caret(true)
             .disabled(targets.is_empty())
-            .dropdown_menu(move |menu, window, cx| {
-                let mut menu = menu;
-                let mut order: Vec<usize> = (0..targets.len()).collect();
-                if let Some(first) = first {
-                    order.retain(|&index| index != first);
-                    order.insert(0, first);
-                }
-                for (position, index) in order.into_iter().enumerate() {
-                    let target = targets[index].clone();
-                    let same = Some(index) == first;
-                    if target.subs.is_empty() {
-                        let (state, key) = (menu_state.clone(), target.key.clone().unwrap_or_default());
-                        let title = target.title.clone();
-                        let label = if same { tr!("triage.same_folder", name = target.title) } else { target.title.clone() };
-                        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                            put_into(state.clone(), key.clone(), title.clone(), window, cx);
-                        }));
-                    } else {
-                        let subs = target.subs.clone();
-                        let state = menu_state.clone();
-                        menu = menu.submenu(target.title.clone(), window, cx, move |menu, _, _| {
-                            let mut menu = menu;
-                            for (key, title) in &subs {
-                                let (state, key, title) = (state.clone(), key.clone(), title.clone());
-                                menu = menu.item(PopupMenuItem::new(title.clone()).on_click(move |_, window, cx| {
-                                    put_into(state.clone(), key.clone(), title.clone(), window, cx);
-                                }));
-                            }
-                            menu
-                        });
-                    }
-                    if same && position == 0 {
-                        menu = menu.separator();
-                    }
-                }
-                menu
-            });
+            .dropdown_menu(move |menu, window, cx| targets_menu(menu, &targets, first, &menu_state, window, cx));
         buttons.push(into.into_any_element());
         let create_state = state.clone();
         buttons.push(
@@ -872,7 +930,7 @@ pub fn footer(state: &Entity<ListState<SortList>>, cx: &App) -> gpui_kit::AnyEle
         );
     }
     h_flex()
-        .px_4()
+        .px_5()
         .py_3()
         .gap_3()
         .flex_wrap()
@@ -882,47 +940,38 @@ pub fn footer(state: &Entity<ListState<SortList>>, cx: &App) -> gpui_kit::AnyEle
             h_flex()
                 .flex_1()
                 .min_w(px(200.))
+                .items_start()
                 .gap_1()
-                .text_xs()
+                .text_sm()
                 .text_color(muted)
                 .when_some(why, |this, why| {
-                    this.when(!junk, |this| this.child(Icon::new(AssetIcon::AppWindow).xsmall())).child(why)
+                    this.child(Icon::new(AssetIcon::AppWindow).xsmall().flex_none().mt_0p5())
+                        .child(div().flex_1().min_w_0().child(why))
                 }),
         )
         .child(h_flex().gap_2().ml_auto().flex_wrap().children(buttons))
         .into_any_element()
 }
 
-/// "‹ All folders" above the list when a folder is open.
+/// "All folders › <folder>" above the list when a folder is open.
 pub fn back_line(state: &Entity<ListState<SortList>>, cx: &App) -> Option<gpui_kit::AnyElement> {
+    // Breadcrumbs, the standard component for "where am I, and back": "All folders › scraper".
     let group = state.read(cx).delegate().inside()?;
     let title = group_title(group);
-    let number = count(group.sessions.len() as u64, "triage.sessions");
     let state = state.clone();
+    let back = gpui_kit::component::breadcrumb::BreadcrumbItem::new(t("triage.all_folders")).on_click(move |_, window, cx| {
+        state.update(cx, |state, cx| {
+            state.delegate_mut().leave_group();
+            let path = state.delegate().selection_path();
+            state.set_selected_index(path, window, cx);
+            cx.notify();
+        });
+    });
     Some(
-        h_flex()
-            .px_4()
-            .pb_2()
-            .gap_2()
-            .items_center()
-            .child(
-                Button::new("sort-back")
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(AssetIcon::ChevronLeft))
-                    .label(t("triage.all_folders"))
-                    .on_click(move |_, window, cx| {
-                        state.update(cx, |state, cx| {
-                            state.delegate_mut().leave_group();
-                            let path = state.delegate().selection_path();
-                            state.set_selected_index(path, window, cx);
-                            cx.notify();
-                        });
-                    }),
-            )
-            .child(div().font_semibold().child(title))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(number))
+        div()
+            .px_5()
+            .pb_1()
+            .child(gpui_kit::component::breadcrumb::Breadcrumb::new().child(back).child(gpui_kit::component::breadcrumb::BreadcrumbItem::new(title)))
             .into_any_element(),
     )
 }
-

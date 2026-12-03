@@ -645,9 +645,6 @@ settings:
   when_pult_starts_and_once:
     en: "When Pult starts and once a day, from your sync server"
     ru: "При запуске пульта и раз в день, с вашего сервера синхронизации"
-  folders:
-    en: "Folders"
-    ru: "Папки"
   one_for_all_of_pult:
     en: "One for all of Pult: every project lives in it. New projects are created here, and “Add folders” suggests folders from here."
     ru: "Одна на весь пульт: все проекты живут в ней. Здесь создаются новые проекты, отсюда предлагаются папки в «Добавить папки»."
@@ -2459,9 +2456,6 @@ sessions_all:
   close:
     en: "Close"
     ru: "Закрыть"
-  search_placeholder:
-    en: "Search titles and messages"
-    ru: "Поиск по названию и сообщениям"
   of_total:
     en: "%{shown} of %{total}"
     ru: "%{shown} из %{total}"
@@ -2643,21 +2637,27 @@ triage:
   window_title:
     en: "Sessions"
     ru: "Сессии"
-  tab_no_project:
-    en: "No project"
-    ru: "Без проекта"
   tab_all:
     en: "All"
     ru: "Все"
-  search_placeholder:
-    en: "Search folders and sessions"
-    ru: "Поиск по папкам и сессиям"
-  section_no_project:
+  junk_title:
+    en: "Service and empty"
+    ru: "Служебные и пустые"
+  junk_text:
+    en: "Runs from scripts, empty starts, temporary folders"
+    ru: "Запуски из скриптов, пустые, во временных папках"
+  running_cant_delete:
+    en: "Open in another window: it can’t be deleted while it runs there."
+    ru: "Открыта в другом окне: удалить её нельзя, пока она идёт там."
+  all_folders:
+    en: "All folders"
+    ru: "Все папки"
+  tab_no_project:
     en: "No project"
     ru: "Без проекта"
-  section_more:
-    en: "More"
-    ru: "Ещё"
+  show_in_finder:
+    en: "Show in Finder"
+    ru: "Показать в Finder"
   sessions:
     one:
       en: "%{count} session"
@@ -2675,32 +2675,17 @@ triage:
     en: "No folder"
     ru: "Без папки"
   folder_gone:
-    en: "folder is gone"
+    en: "no folder"
     ru: "папки нет"
   split_hint:
-    en: "folder of “%{name}” · choose a subproject"
-    ru: "папка «%{name}» · выберите подпроект"
-  junk_title:
-    en: "Service and empty"
-    ru: "Служебные и пустые"
-  junk_text:
-    en: "Runs from scripts, empty starts, temporary folders"
-    ru: "Запуски из скриптов, пустые, во временных папках"
-  junk_why:
-    en: "Runs from scripts, empty ones and those from temporary folders. Running ones and those under an hour old are left alone."
-    ru: "Запуски из скриптов, пустые и из временных папок. Идущие и моложе часа не трогаются."
-  running_cant_delete:
-    en: "Open in another window: it can’t be deleted while it runs there."
-    ru: "Открыта в другом окне: удалить её нельзя, пока она идёт там."
+    en: "needs a subproject"
+    ru: "нужен подпроект"
   all_sorted:
     en: "All sorted"
     ru: "Всё разобрано"
   all_sorted_text:
     en: "Every session has a project. New ones show up here if Claude Code is started outside Pult and outside a project’s folder."
     ru: "У каждой сессии есть проект. Новые появятся здесь, если запустить Claude Code вне Пульта не в папке проекта."
-  all_folders:
-    en: "All folders"
-    ru: "Все папки"
   into_project:
     en: "To project"
     ru: "В проект"

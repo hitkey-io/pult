@@ -41,6 +41,7 @@ mod actions {
             NewProject,
             AddFolders,
             AllSessions,
+            SortSessions,
             OpenSettings,
             RenameProject,
             SplitProject,
@@ -422,6 +423,7 @@ fn main() {
                     "remove" => window.dispatch_action(Box::new(RemoveProject), cx),
                     "palette" => window.dispatch_action(Box::new(OpenPalette), cx),
                     "all-sessions" => window.dispatch_action(Box::new(AllSessions), cx),
+                    "sort-sessions" => window.dispatch_action(Box::new(SortSessions), cx),
                     kind if kind.starts_with("exit-") => {
                         if let Some(workspace) = cx.try_global::<MainWorkspace>().and_then(|main| main.0.upgrade()) {
                             exit::demo(workspace.downgrade(), kind, window, cx);

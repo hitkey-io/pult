@@ -444,7 +444,7 @@ fn claude_text(record: &serde_json::Value) -> Option<String> {
 /// A short last word of the person ("да", "ok") says nothing about the session: Claude's reply is shown instead.
 fn said(person: Option<(usize, String)>, claude: Option<(usize, String)>) -> Option<Said> {
     match (person, claude) {
-        (Some((at, text)), Some((claude_at, _))) if at > claude_at && !is_short(&text) => {
+        (Some((at, text)), Some((claude_at, _))) if at > claude_at && !is_short(&text) && !text.starts_with('/') => {
             Some(Said { by: Speaker::Person, text })
         }
         (Some((_, text)), None) => Some(Said { by: Speaker::Person, text }),
