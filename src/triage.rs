@@ -86,7 +86,8 @@ pub struct Sorted {
 }
 
 impl Sorted {
-    /// How many sessions wait for the person.
+    /// How many sessions wait for the person (the window counts folders).
+    #[cfg(test)]
     pub fn waiting(&self) -> usize {
         self.groups.iter().map(|group| group.sessions.len()).sum()
     }

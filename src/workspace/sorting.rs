@@ -99,9 +99,9 @@ impl Workspace {
         known
     }
 
-    /// Sessions waiting in "Sort sessions".
+    /// Folders waiting in "Sort sessions": the rows of its list, so the badge and the list agree.
     pub(crate) fn waiting_sessions(&self) -> usize {
-        self.sorting.sorted.as_ref().map_or(0, |sorted| sorted.waiting())
+        self.sorting.sorted.as_ref().map_or(0, |sorted| sorted.groups.len())
     }
 
     /// Sort again soon: something was pinned, deleted or created.

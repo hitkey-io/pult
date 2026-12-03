@@ -92,8 +92,9 @@ impl SortList {
         }
     }
 
+    /// Rows waiting for a decision — the folders, as the list shows them (not the sessions inside them).
     pub fn waiting(&self) -> usize {
-        self.sorted.waiting()
+        self.sorted.groups.len()
     }
 
     pub fn loading(&self) -> bool {
