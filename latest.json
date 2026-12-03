@@ -1,9 +1,10 @@
 {
-  "version": "0.6.1",
-  "sha256": "87f98b6171cbafb79ee0a1a4917c62fb4cfd09e8543e37e0e2bdc5b3cd23cd35",
-  "size": 16546492,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.6.1/Pult-0.6.1.dmg",
+  "version": "0.6.2",
+  "sha256": "d59e836480284ea6356f8dd022f61d23e3d11c889efcb49d05fc6476abeb8563",
+  "size": 16547112,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.6.2/Pult-0.6.2.dmg",
   "notes": [
-    "Terminal theme in Settings → General and in the palette: dark as iTerm2, or light as macOS Terminal (white canvas, black text); fonts stay the same"
+    "A session stays the project's one session: the left arrow in Claude Code no longer moves it to the background under another id",
+    "Sessions that never got a message are no longer listed among the folder's sessions"
   ]
 }
