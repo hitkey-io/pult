@@ -1,0 +1,2 @@
+A session stays the project's one session: the left arrow in Claude Code no longer moves it to the background under another id
+Sessions that never got a message are no longer listed among the folder's sessions
