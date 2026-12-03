@@ -989,6 +989,9 @@ update:
     ru: "Пульт %{version} встанет на место %{bundle} и откроется"
 
 workspace:
+  transcript_deleted:
+    en: "This session’s conversation was deleted. Restore it from the Trash, or start a new session."
+    ru: "Переписка этой сессии удалена. Верните её из Корзины или начните новую сессию."
   clone_name_cmd:
     en: "Clone “%{name}”…"
     ru: "Клонировать «%{name}»…"
@@ -2741,25 +2744,15 @@ triage:
   cleaned:
     en: "Service sessions cleaned: %{count}, %{size}. They are in the Trash."
     ru: "Служебные очищены: %{count}, %{size}. Они в Корзине."
-  cleaned_auto:
-    en: "Service sessions cleaned by themselves: %{count}, %{size}. They are in the Trash."
-    ru: "Служебные очищены сами: %{count}, %{size}. Они в Корзине."
-  deleted_elsewhere:
-    one:
-      en: "%{count} session deleted on another computer went to the Trash here too."
-      ru: "%{count} сессия, удалённая на другом компьютере, ушла в Корзину и здесь."
-    few:
-      en: "%{count} sessions deleted on another computer went to the Trash here too."
-      ru: "%{count} сессии, удалённые на другом компьютере, ушли в Корзину и здесь."
-    many:
-      en: "%{count} sessions deleted on another computer went to the Trash here too."
-      ru: "%{count} сессий, удалённых на другом компьютере, ушли в Корзину и здесь."
   partly:
     en: "Deleted %{done} of %{total}. The rest couldn’t be moved: %{reason}. They stayed in the list."
     ru: "Удалено %{done} из %{total}. Остальные не удалось переместить: %{reason}. Они остались в списке."
   not_in_trash:
-    en: "The Trash refused the deleted sessions (%{reason}). They are in %{path}."
-    ru: "Корзина не приняла удалённые сессии (%{reason}). Они лежат в %{path}."
+    en: "The Trash refused the sessions (%{reason}). Nothing was deleted: every file is back in its place."
+    ru: "Корзина не приняла сессии (%{reason}). Ничего не удалено: все файлы на своих местах."
+  protected:
+    en: "pinned to a project, kept among a project’s previous sessions or running — not deleted"
+    ru: "закреплена за проектом, в «Прежних» проекта или идёт — не удаляется"
   trash_folder:
     en: "Deleted Claude Code sessions %{when}"
     ru: "Удалённые сессии Claude Code %{when}"
@@ -2787,18 +2780,9 @@ triage:
   clean_where:
     en: "They go to the Trash on this computer and are deleted on the others. Running ones and those started less than an hour ago are left alone."
     ru: "Уйдут в Корзину на этом компьютере и удалятся на других. Идущие и запущенные меньше часа назад не трогаются."
-  clean_auto:
-    en: "Clean service sessions by themselves from now on — once a day"
-    ru: "Дальше очищать служебные сами — раз в день"
   clean_button:
     en: "Clean %{count}"
     ru: "Очистить %{count}"
-  clean_auto_setting:
-    en: "Clean service sessions by themselves"
-    ru: "Очищать служебные сессии сами"
-  clean_auto_setting_text:
-    en: "Once a day, runs of Claude Code from scripts, empty starts and temporary folders untouched for a day go to the Trash."
-    ru: "Раз в день запуски Claude Code из скриптов, пустые и из временных папок, не тронутые сутки, уходят в Корзину."
   continue_here:
     en: "Continue here…"
     ru: "Продолжить здесь…"

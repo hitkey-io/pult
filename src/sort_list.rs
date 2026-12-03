@@ -14,7 +14,6 @@ use std::{
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, StyledExt as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
-    checkbox::Checkbox,
     dialog::{DialogAction, DialogClose},
     h_flex,
     input::Escape as InputEscape,
@@ -747,11 +746,8 @@ fn remove(state: Entity<ListState<SortList>>, sessions: Vec<Session>, label: &'s
                         cx,
                     );
                 }
-                if let Some((path, error)) = gone.left_at {
-                    window.push_notification(
-                        Notification::error(tr!("triage.not_in_trash", path = crate::projects::display_path(&path), reason = error)),
-                        cx,
-                    );
+                if let Some(error) = gone.refused {
+                    window.push_notification(Notification::error(tr!("triage.not_in_trash", reason = error)), cx);
                 }
                 refresh(&state, window, cx);
             });
@@ -768,8 +764,7 @@ pub fn confirm_clean(state: Entity<ListState<SortList>>, window: &mut Window, cx
     }
     let (scripts, empty, temp) = delegate.sorted.junk_counts();
     let bytes = delegate.sorted.junk_bytes();
-    let auto = crate::trash::Cleaning::load(&crate::sync::Paths::real().app).auto;
-    let content = cx.new(|_| Clean { state: state.clone(), junk, scripts, empty, temp, bytes, auto, focus: None });
+    let content = cx.new(|_| Clean { state: state.clone(), junk, scripts, empty, temp, bytes, focus: None });
     window.open_dialog(cx, move |dialog, window, cx| {
         content.update(cx, |content, cx| {
             if content.focus.is_none() {
@@ -782,13 +777,7 @@ pub fn confirm_clean(state: Entity<ListState<SortList>>, window: &mut Window, cx
         let ok = content.clone();
         dialog.w(px(440.)).close_button(false).child(content.clone()).on_ok(move |_, window, cx| {
             let content = ok.read(cx);
-            let (state, junk, auto) = (content.state.clone(), content.junk.clone(), content.auto);
-            let app = crate::sync::Paths::real().app;
-            let mut cleaning = crate::trash::Cleaning::load(&app);
-            cleaning.auto = auto;
-            cleaning.armed = true;
-            cleaning.at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
-            cleaning.save(&app);
+            let (state, junk) = (content.state.clone(), content.junk.clone());
             remove(state, junk, t("triage.cleaning"), true, window, cx);
             true
         })
@@ -802,7 +791,6 @@ struct Clean {
     empty: usize,
     temp: usize,
     bytes: u64,
-    auto: bool,
     focus: Option<FocusHandle>,
 }
 
@@ -819,10 +807,6 @@ impl Render for Clean {
         let line = |label: &'static str, value: String| {
             h_flex().justify_between().child(div().child(label)).child(div().text_color(muted).child(value))
         };
-        let toggle = cx.listener(|this, checked: &bool, _, cx| {
-            this.auto = *checked;
-            cx.notify();
-        });
         v_flex()
             .gap_3()
             .on_action(|_: &InputEscape, window, cx| window.close_dialog(cx))
@@ -851,7 +835,6 @@ impl Render for Clean {
                     ),
             )
             .child(div().text_sm().text_color(muted).child(t("triage.clean_where")))
-            .child(Checkbox::new("clean-auto").label(t("triage.clean_auto")).checked(self.auto).on_click(toggle))
             .child(
                 h_flex()
                     .justify_end()

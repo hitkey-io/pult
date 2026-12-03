@@ -13,8 +13,6 @@ use crate::catalog::{Junk, Session};
 
 /// A session younger than this is not clutter yet: a script may still be using it.
 pub const FRESH: Duration = Duration::from_secs(3600);
-/// Automatic cleaning takes only clutter untouched for this long.
-pub const STALE: Duration = Duration::from_secs(24 * 3600);
 
 /// A project as sorting needs it.
 #[derive(Clone, Debug)]
@@ -160,11 +158,6 @@ pub fn sort(sessions: Vec<Session>, known: &Known, now: SystemTime) -> Sorted {
     sorted
 }
 
-/// Clutter old enough for automatic cleaning.
-pub fn stale_junk(sorted: &Sorted, now: SystemTime) -> Vec<Session> {
-    sorted.junk.iter().filter(|session| now.duration_since(session.modified).is_ok_and(|age| age >= STALE)).cloned().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,7 +219,6 @@ mod tests {
         junk.sort();
         assert_eq!(junk, ["empty", "probe", "script"], "running and fresh clutter is not touched");
         assert_eq!(sorted.junk_counts(), (1, 1, 1));
-        assert!(stale_junk(&sorted, SystemTime::now()).is_empty(), "five hours is not a day");
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::{AppContext as _, Context, SharedString, Window};
 
 use super::{Activity, Workspace};
@@ -42,11 +42,6 @@ pub(super) struct SortState {
 #[derive(Default)]
 struct Round {
     sorted: Sorted,
-    /// Deleted because another computer deleted them.
-    remote: usize,
-    /// Service sessions cleaned automatically, and their size.
-    cleaned: usize,
-    cleaned_bytes: u64,
 }
 
 /// "DD.MM" of a moment, for a previous session's "until".
@@ -86,6 +81,8 @@ impl Workspace {
             }
         }
         known.live = self.agents.iter().filter(|agent| agent.is_running()).map(|agent| agent.session_id.clone()).collect();
+        known.live.extend(crate::trash::running(&paths));
+        known.bound.extend(crate::trash::bound(&paths));
         known.deleted = crate::trash::all(&paths);
         let mut seen = std::collections::HashSet::new();
         for project in &self.projects {
@@ -116,8 +113,7 @@ impl Workspace {
         }
     }
 
-    /// The background round: every transcript is read (a second or so), deletions from other computers are applied,
-    /// clutter is cleaned once a day when that is on, the rest is sorted.
+    /// The background round: every transcript is read (a second or so) and sorted. It deletes nothing.
     pub(super) fn sort_sessions(&mut self, cx: &mut Context<Self>) {
         if self.sorting.running || !self.agents_loaded {
             return;
@@ -133,41 +129,14 @@ impl Workspace {
             let Ok(mut sessions) = catalog::scan(&dir) else {
                 return Round::default();
             };
+            // The round never deletes anything: a session goes only on the person's confirmation.
             let mut round = Round::default();
-            // Deleted on another computer: gone here too, unless a project keeps it or it runs.
-            let own = crate::trash::own(&paths.app);
-            let remote = crate::trash::others(&crate::sync::shared_dir(&paths));
-            let doomed: Vec<(String, Vec<std::path::PathBuf>)> = sessions
-                .iter()
-                .filter(|session| {
-                    remote.contains_key(&session.id)
-                        && !own.contains_key(&session.id)
-                        && !known.bound.contains(&session.id)
-                        && !known.live.contains(&session.id)
-                })
-                .map(|session| (session.id.clone(), session.files.clone()))
-                .collect();
-            if !doomed.is_empty() {
-                let gone = crate::trash::delete(&paths, &doomed, &trash_label(), &|_| {});
-                round.remote = gone.done.len();
-                sessions.retain(|session| !gone.done.contains(&session.id));
-            }
             let mut known = known;
             known.deleted = crate::trash::all(&paths);
-            let mut sorted = triage::sort(sessions, &known, SystemTime::now());
-            let cleaning = crate::trash::Cleaning::load(&paths.app);
-            if cleaning.due() {
-                let stale = triage::stale_junk(&sorted, SystemTime::now());
-                if !stale.is_empty() {
-                    let list: Vec<(String, Vec<std::path::PathBuf>)> =
-                        stale.iter().map(|session| (session.id.clone(), session.files.clone())).collect();
-                    let gone = crate::trash::delete(&paths, &list, &trash_label(), &|_| {});
-                    round.cleaned = gone.done.len();
-                    round.cleaned_bytes = gone.bytes;
-                    sorted.junk.retain(|session| !gone.done.contains(&session.id));
-                }
-                crate::trash::Cleaning::done_now(&paths.app);
-            }
+            known.bound.extend(crate::trash::bound(&paths));
+            known.live.extend(crate::trash::running(&paths));
+            sessions.retain(|session| !known.deleted.contains(&session.id));
+            let sorted = triage::sort(sessions, &known, SystemTime::now());
             round.sorted = sorted;
             round
         });
@@ -193,16 +162,6 @@ impl Workspace {
         }
         if attached > 0 {
             self.reload();
-        }
-        if round.remote > 0 {
-            self.notices.push(Notification::info(crate::i18n::count(round.remote as u64, "triage.deleted_elsewhere")));
-        }
-        if round.cleaned > 0 {
-            self.notices.push(Notification::info(tr!(
-                "triage.cleaned_auto",
-                count = crate::i18n::count(round.cleaned as u64, "triage.sessions"),
-                size = crate::sync::size_label(round.cleaned_bytes)
-            )));
         }
         self.sorting.sorted = Some(Arc::new(sorted));
         if std::mem::take(&mut self.sorting.again) {

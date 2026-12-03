@@ -55,6 +55,8 @@ pub struct Known {
     pub elsewhere: HashSet<String>,
     /// Folder of the project a session is chosen for: its sessions come first.
     pub folder: Option<PathBuf>,
+    /// Pinned or previous anywhere (every computer's snapshot) or running: "Delete…" is never offered.
+    pub protected: HashSet<String>,
 }
 
 /// Whose a session is, as the row shows it.
@@ -276,8 +278,9 @@ impl Sessions {
         if row.elsewhere {
             return Offer { why: Some((t("sessions_all.close_other_window").into(), true)), ..Offer::default() };
         }
+        let deletable = row.link == Link::None && !self.known.protected.contains(&row.session.id);
         if row.session.is_empty() {
-            let delete = matches!(self.purpose, Purpose::Browse) && row.link == Link::None;
+            let delete = matches!(self.purpose, Purpose::Browse) && deletable;
             return Offer { why: Some((t("sessions_all.no_messages_in_session").into(), false)), delete, ..Offer::default() };
         }
         match (&self.purpose, &row.link) {
@@ -291,7 +294,7 @@ impl Sessions {
                 delete: false,
             },
             (Purpose::Browse, Link::None) => {
-                Offer { main: Some((t("sessions_all.create_project").into(), Act::Create)), delete: true, ..Offer::default() }
+                Offer { main: Some((t("sessions_all.create_project").into(), Act::Create)), delete: deletable, ..Offer::default() }
             }
             // One session — one project: a session pinned elsewhere is opened there, not taken.
             (Purpose::Pin { .. }, Link::Pinned { key, title }) => Offer {

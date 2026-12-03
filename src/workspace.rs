@@ -1664,6 +1664,13 @@ impl Workspace {
         } else {
             sessions::Start::New
         };
+        // A session whose conversation was deleted is not started empty under its id: that would pass a blank
+        // conversation off as the old one.
+        if start == sessions::Start::New && crate::trash::all(&crate::sync::Paths::real()).contains(&session) {
+            self.errors.insert(id.clone(), (Failure::Resume, t("workspace.transcript_deleted").to_string()));
+            cx.notify();
+            return;
+        }
         self.launch(&id, start, &session, Failure::Resume, cx);
     }
 
@@ -2684,6 +2691,9 @@ impl Workspace {
             .filter(|agent| agent.is_running() && !self.is_ours(agent) && !known.pinned.contains_key(&agent.session_id))
             .map(|agent| agent.session_id.clone())
             .collect();
+        known.protected = crate::trash::protected(&crate::sync::Paths::real());
+        known.protected.extend(self.projects.iter().filter_map(|project| project.session().map(str::to_string)));
+        known.protected.extend(self.agents.iter().filter(|agent| agent.is_running()).map(|agent| agent.session_id.clone()));
         let purpose = match pin.and_then(|key| self.project(&key).cloned()) {
             Some(project) => {
                 known.folder = Some(project.path().to_path_buf());

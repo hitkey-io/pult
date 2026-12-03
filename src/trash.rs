@@ -1,7 +1,8 @@
-//! Deleting Claude Code sessions: everything of a session goes to the macOS Trash as one folder, and a mark in
-//! the shared projects snapshot (`deleted`) tells the other computers to do the same and not to take the session
-//! from the server again. A pinned session, a previous one of a project and a running one are never deleted: the
-//! callers make sure of that, and a mark from another computer passes such a session over.
+//! Deleting Claude Code sessions, only on the person's confirmation: everything of a session goes to the macOS
+//! Trash as one folder. A pinned session, a previous one of any project (on any computer) and a running one are
+//! never deleted: `delete` itself reads them from disk at the moment it runs and refuses them, whatever the caller
+//! passed. A session is marked deleted (`deleted.json`) only once its folder is in the Trash; when the Trash refuses,
+//! every file goes back where it was. Every deletion is written to `deletions.jsonl` in Pult's data folder.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -21,8 +22,8 @@ pub struct Gone {
     /// Sessions that stayed, with the reason.
     pub failed: Vec<(String, String)>,
     pub bytes: u64,
-    /// The Trash refused the folder: it stayed at this path (the sessions are gone from Claude Code all the same).
-    pub left_at: Option<(PathBuf, String)>,
+    /// The Trash refused the folder: the files went back where they were; the reason.
+    pub refused: Option<String>,
 }
 
 fn now() -> u64 {
@@ -87,50 +88,127 @@ pub fn all(paths: &Paths) -> HashSet<String> {
     own(&paths.app).into_keys().chain(others(&crate::sync::shared_dir(paths)).into_keys()).collect()
 }
 
-/// Settings → General «Clean service sessions by themselves» and when it was last done (`cleaning.json`).
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-pub struct Cleaning {
-    #[serde(default = "yes")]
-    pub auto: bool,
-    #[serde(default)]
-    pub at: u64,
-    /// The person has cleaned once by hand or turned the setting on: the first cleaning is never Pult's own.
-    #[serde(default)]
-    pub armed: bool,
+/// Sessions that may not be deleted now: pinned to a project or among a project's previous sessions — in this
+/// computer's `state.json` and in every computer's projects snapshot — and running (Claude Code's live registry).
+pub fn protected(paths: &Paths) -> HashSet<String> {
+    let mut ids = bound(paths);
+    ids.extend(running(paths));
+    ids
 }
 
-fn yes() -> bool {
-    true
-}
-
-impl Default for Cleaning {
-    fn default() -> Self {
-        Self { auto: true, at: 0, armed: false }
-    }
-}
-
-impl Cleaning {
-    pub fn load(app: &Path) -> Self {
-        fs::read_to_string(app.join("cleaning.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
-    }
-
-    pub fn save(&self, app: &Path) {
-        if let Ok(text) = serde_json::to_string_pretty(self) {
-            let _ = fs::create_dir_all(app);
-            let _ = fs::write(app.join("cleaning.json"), text + "\n");
+/// Pinned and previous sessions of every project, read from disk now.
+pub fn bound(paths: &Paths) -> HashSet<String> {
+    use serde_json::Value;
+    let mut ids = HashSet::new();
+    let mut take = |project: &Value| {
+        if let Some(session) = project.get("session").and_then(Value::as_str) {
+            ids.insert(session.to_string());
+        }
+        for previous in project.get("previous").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(id) = previous.get("id").and_then(Value::as_str) {
+                ids.insert(id.to_string());
+            }
+        }
+    };
+    let read = |path: &Path| fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    if let Some(state) = read(&paths.app.join("state.json")) {
+        for project in state.get("projects").and_then(Value::as_array).into_iter().flatten() {
+            take(project);
         }
     }
-
-    /// Automatic cleaning is due: on, armed by the person, and not done for a day.
-    pub fn due(&self) -> bool {
-        self.auto && self.armed && now().saturating_sub(self.at) >= 24 * 3600
+    if let Ok(entries) = fs::read_dir(crate::sync::shared_dir(paths)) {
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("projects-") || !name.ends_with(".json") {
+                continue;
+            }
+            if let Some(snapshot) = read(&entry.path()) {
+                for project in snapshot.get("projects").and_then(Value::as_object).into_iter().flat_map(|projects| projects.values()) {
+                    take(project);
+                }
+            }
+        }
     }
+    ids
+}
 
-    pub fn done_now(app: &Path) {
-        let mut cleaning = Self::load(app);
-        cleaning.at = now();
-        cleaning.save(app);
+/// Sessions whose Claude Code process is alive now, in any terminal (`~/.claude/sessions/<pid>.json`).
+pub fn running(paths: &Paths) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    let Ok(entries) = fs::read_dir(paths.claude.join("sessions")) else {
+        return ids;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let Some(record) = fs::read_to_string(entry.path()).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        else {
+            continue;
+        };
+        let pid = record.get("pid").and_then(serde_json::Value::as_u64).and_then(|pid| u32::try_from(pid).ok());
+        if let (Some(pid), Some(id)) = (pid, record.get("sessionId").and_then(serde_json::Value::as_str))
+            && crate::sessions::alive(pid)
+        {
+            ids.insert(id.to_string());
+        }
     }
+    ids
+}
+
+/// One line of `deletions.jsonl`.
+fn journal(app: &Path, at: u64, label: &str, outcome: &str, entries: &[(String, Vec<PathBuf>, u64)]) {
+    use std::io::Write as _;
+    let _ = fs::create_dir_all(app);
+    let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(app.join("deletions.jsonl")) else {
+        return;
+    };
+    for (id, files, bytes) in entries {
+        let line = serde_json::json!({
+            "at": at,
+            "id": id,
+            "files": files.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
+            "bytes": bytes,
+            "folder": label,
+            "outcome": outcome,
+        });
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// Put everything staged for deletion back where it came from.
+fn restore(stage: &Path, paths: &Paths) {
+    fn walk(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            out.push(rel.join(entry.file_name()));
+        }
+    }
+    // Top-level entries of the stage mirror `~/.claude` (and `pult/` mirrors Pult's data folder): move each
+    // deepest existing piece back, folder by folder.
+    fn back(from: &Path, to: &Path) {
+        if !to.exists() {
+            if let Some(parent) = to.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if fs::rename(from, to).is_ok() {
+                return;
+            }
+        }
+        if from.is_dir() {
+            let mut children = Vec::new();
+            walk(from, Path::new(""), &mut children);
+            for child in children {
+                back(&from.join(&child), &to.join(&child));
+            }
+        }
+    }
+    let mut top = Vec::new();
+    walk(stage, Path::new(""), &mut top);
+    for rel in top {
+        let to = if rel == Path::new("pult") { paths.app.clone() } else { paths.claude.join(&rel) };
+        back(&stage.join(&rel), &to);
+    }
+    let _ = fs::remove_dir_all(stage);
 }
 
 /// Move a path under `stage`, keeping its place below `base`.
@@ -150,8 +228,15 @@ fn stage_move(path: &Path, base: &Path, stage: &Path) -> std::io::Result<u64> {
 /// told how many are done after each one.
 pub fn delete(paths: &Paths, sessions: &[(String, Vec<PathBuf>)], label: &str, progress: &dyn Fn(usize)) -> Gone {
     let mut gone = Gone::default();
+    let shielded = protected(paths);
     let stage = paths.claude.join(format!(".pult-trash-{}-{}", now(), std::process::id()));
+    let mut moved_entries: Vec<(String, Vec<PathBuf>, u64)> = Vec::new();
     for (index, (id, transcripts)) in sessions.iter().enumerate() {
+        if shielded.contains(id) {
+            gone.failed.push((id.clone(), crate::i18n::t("triage.protected").to_string()));
+            progress(index + 1);
+            continue;
+        }
         let mut moved = 0u64;
         let mut failure = None;
         for transcript in transcripts {
@@ -196,11 +281,12 @@ pub fn delete(paths: &Paths, sessions: &[(String, Vec<PathBuf>)], label: &str, p
             }
         }
         gone.bytes += moved;
-        gone.done.push(id.clone());
+        moved_entries.push((id.clone(), transcripts.clone(), moved));
         progress(index + 1);
     }
-    mark(&paths.app, &gone.done, now());
-    if !stage.exists() {
+    let at = now();
+    if moved_entries.is_empty() {
+        let _ = fs::remove_dir_all(&stage);
         return gone;
     }
     // A visible name in the Trash; another deletion in the same minute gets a number.
@@ -212,10 +298,23 @@ pub fn delete(paths: &Paths, sessions: &[(String, Vec<PathBuf>)], label: &str, p
     }
     let target = if fs::rename(&stage, &named).is_ok() { named } else { stage };
     // Tests keep the folder where it is: the real Trash is not theirs.
-    if cfg!(test) {
-        gone.left_at = Some((target, String::from("test")));
-    } else if let Err(error) = to_trash(&target) {
-        gone.left_at = Some((target, error));
+    let trashed = if cfg!(test) { Ok(()) } else { to_trash(&target) };
+    match trashed {
+        Ok(()) => {
+            gone.done = moved_entries.iter().map(|(id, _, _)| id.clone()).collect();
+            mark(&paths.app, &gone.done, at);
+            journal(&paths.app, at, label, "trash", &moved_entries);
+        }
+        Err(error) => {
+            // Nothing is lost when the Trash says no: every file goes back, nothing is marked.
+            restore(&target, paths);
+            gone.bytes = 0;
+            for (id, _, _) in &moved_entries {
+                gone.failed.push((id.clone(), error.clone()));
+            }
+            gone.refused = Some(error);
+            journal(&paths.app, at, label, "refused", &moved_entries);
+        }
     }
     gone
 }
@@ -313,10 +412,74 @@ mod tests {
         assert!(!paths.claude.join("file-history").join(id).exists());
         assert!(other.exists(), "another session stays");
         assert!(own(&paths.app).contains_key(id));
-        let (folder, _) = gone.left_at.expect("tests keep the folder");
+        let folder = paths.claude.join("Deleted sessions test");
         assert!(folder.join("projects").join("-Users-x-one").join(format!("{id}.jsonl")).exists());
         assert!(folder.join("projects").join("-Users-x-one").join(id).join("subagents").exists());
         assert!(folder.join("file-history").join(id).exists());
+        assert!(fs::read_to_string(paths.app.join("deletions.jsonl")).unwrap().contains(id));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pinned_previous_and_running_sessions_are_never_deleted() {
+        let dir = std::env::temp_dir().join(format!("pult-shield-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let paths = paths(&dir);
+        let data = paths.claude.join("projects").join("-Users-x-one");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(paths.app.join("shared")).unwrap();
+        fs::create_dir_all(paths.claude.join("sessions")).unwrap();
+        let (pinned, previous, elsewhere, running, free) = ("pinned-1", "previous-1", "other-computer-1", "running-1", "free-1");
+        fs::write(
+            paths.app.join("state.json"),
+            format!(r#"{{"projects": [{{"path": "/x", "session": "{pinned}", "previous": [{{"id": "{previous}", "until": "01.12"}}]}}]}}"#),
+        )
+        .unwrap();
+        fs::write(paths.app.join("shared").join("projects-vm.json"), format!(r#"{{"projects": {{"X": {{"session": "{elsewhere}"}}}}}}"#)).unwrap();
+        fs::write(
+            paths.claude.join("sessions").join("1.json"),
+            format!(r#"{{"pid": {}, "sessionId": "{running}"}}"#, std::process::id()),
+        )
+        .unwrap();
+        let list: Vec<(String, Vec<PathBuf>)> = [pinned, previous, elsewhere, running, free]
+            .iter()
+            .map(|id| {
+                let transcript = data.join(format!("{id}.jsonl"));
+                fs::write(&transcript, "{}\n").unwrap();
+                (id.to_string(), vec![transcript])
+            })
+            .collect();
+        let gone = delete(&paths, &list, "Deleted sessions shield", &|_| {});
+        assert_eq!(gone.done, [free]);
+        for id in [pinned, previous, elsewhere, running] {
+            assert!(data.join(format!("{id}.jsonl")).exists(), "{id} stays");
+            assert!(!own(&paths.app).contains_key(id), "{id} is not marked");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_trash_puts_every_file_back() {
+        let dir = std::env::temp_dir().join(format!("pult-back-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let paths = paths(&dir);
+        let id = "back-1";
+        let data = paths.claude.join("projects").join("-Users-x-one");
+        fs::create_dir_all(data.join(id).join("subagents")).unwrap();
+        fs::create_dir_all(paths.claude.join("file-history").join(id)).unwrap();
+        fs::write(data.join(format!("{id}.jsonl")), "{}\n").unwrap();
+        fs::write(data.join(id).join("subagents").join("a.jsonl"), "{}\n").unwrap();
+        fs::write(paths.claude.join("file-history").join(id).join("x@v1"), "x").unwrap();
+        let stage = paths.claude.join("staged");
+        stage_move(&data.join(format!("{id}.jsonl")), &paths.claude, &stage).unwrap();
+        stage_move(&data.join(id), &paths.claude, &stage).unwrap();
+        stage_move(&paths.claude.join("file-history").join(id), &paths.claude, &stage).unwrap();
+        assert!(!data.join(format!("{id}.jsonl")).exists());
+        restore(&stage, &paths);
+        assert!(data.join(format!("{id}.jsonl")).exists());
+        assert!(data.join(id).join("subagents").join("a.jsonl").exists());
+        assert!(paths.claude.join("file-history").join(id).join("x@v1").exists());
+        assert!(!stage.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
