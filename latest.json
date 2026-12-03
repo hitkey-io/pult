@@ -1,13 +1,12 @@
 {
-  "version": "0.7.0",
-  "sha256": "5da18ab92e28fa9227db41f5252aa6cc24134564cd848b36593acf34dc2ba93a",
-  "size": 16765414,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.7.0/Pult-0.7.0.dmg",
+  "version": "0.7.1",
+  "sha256": "149027dae2b843aad5ff11cbf09fdb5a803bc54fe0abe2b7e0f9137c37637a80",
+  "size": 16848745,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.7.1/Pult-0.7.1.dmg",
   "notes": [
-    "Sort sessions: sessions that belong to no project wait in the sidebar, grouped by folder — make a project of them, put them into a project, or delete them",
-    "Sessions that ran in a project's folder join its previous sessions by themselves",
-    "Service sessions (runs from scripts, empty ones, temporary folders) are cleaned apart, and once a day by themselves if you keep it on",
-    "Deleted sessions go to the Trash and are deleted on your other computers too",
-    "A session open in another window can be continued here: Pult closes it there and opens it in its own terminal"
+    "The Sessions window is simpler: every row looks the same, with the number of sessions and the date on the right",
+    "No search when sorting sessions; inside a folder a path line takes you back",
+    "Right-click a row for its commands; Delete removes the selected folder or session",
+    "\"No project | All\" is a button group you can switch with the keyboard"
   ]
 }
