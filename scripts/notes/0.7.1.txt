@@ -1,0 +1,4 @@
+The Sessions window is simpler: every row looks the same, with the number of sessions and the date on the right
+No search when sorting sessions; inside a folder a path line takes you back
+Right-click a row for its commands; Delete removes the selected folder or session
+"No project | All" is a button group you can switch with the keyboard
