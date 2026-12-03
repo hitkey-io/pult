@@ -1,16 +1,16 @@
 {
-  "version": "2.1.332-156",
-  "sha256": "f255597afbd0e2e3cbe8c4b4377d906c5156b8fb6f6124143157885063722e15",
-  "size": 4890438,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-156/fclaude-macos.zip",
+  "version": "2.1.332-157",
+  "sha256": "5c62fb0c66220b8fb3bc4239434586010af8057b78e65919ae0fa9ff66ec5ae3",
+  "size": 4895477,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-157/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "/context in the standalone agent is drawn by the program and no longer leaves the installed claude on the screen",
-    "The token counter of a running turn counts the tokens the API reports",
-    "A running shell command is shown whole, with the hint about running it in the background",
-    "The list of commands starts with /add-dir and has one line per row; a command nothing matches says so",
-    "/model and /status wrap their rows as Claude Code does",
-    "The launch hint of the effort level stays under the mode row while a turn runs",
-    "With the agents view switched off, /background is not listed and --bg is refused"
+    "The status line, the header and /model name the model that answers when a family alias names another model, from the first frame of a new or resumed session",
+    "A session starts at the effort level of its model; a model outside the catalog starts at high",
+    "/effort keeps the level for the model in ~/.claude/settings.json, as Claude Code does, and a new session starts with it",
+    "/model shows each model its own level, moves through five levels up to max, and keeps a moved level with the model",
+    "The header names a level set in the session or saved for the model; the hint under the input shows for ten seconds after each change",
+    "The status line input carries the usage of the last answer, the API time and prompt_id; a conversation opened again counts from zero",
+    "The cost takes no effort multiplier, and a model outside the catalog is priced"
   ]
 }
