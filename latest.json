@@ -1,9 +1,10 @@
 {
-  "version": "0.7.4",
-  "sha256": "c07c5421f325c84be84d2e79c6a0a71de5ef2b4e7a792a269962b79598e11259",
-  "size": 16850168,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.7.4/Pult-0.7.4.dmg",
+  "version": "0.8.0",
+  "sha256": "9cbe65ccc793815354bde26c1bf73788b9b7e533814fa73ba946a771c7233a19",
+  "size": 16796044,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.8.0/Pult-0.8.0.dmg",
   "notes": [
-    "The Folders page of Settings has its name back (it showed \"settings.folders\")"
+    "MiniMax models for a project: connect an M Plan key in Settings → Models, then pick MiniMax in the project's session panel or with ⌘K",
+    "The session panel's Models switch works from the keyboard too"
   ]
 }
