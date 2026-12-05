@@ -1,0 +1,2 @@
+MiniMax models for a project: connect an M Plan key in Settings → Models, then pick MiniMax in the project's session panel or with ⌘K
+The session panel's Models switch works from the keyboard too
