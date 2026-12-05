@@ -65,8 +65,15 @@ pub enum Provider {
 pub const MINIMAX_URL: &str = "https://api.minimax.io/anthropic";
 /// The model MiniMax gives Claude Code on its M Plan. Claude Code needs `[1m]` for its 1M context window.
 pub const MINIMAX_MODEL: &str = "MiniMax-M4";
+/// The console page with the M Plan API key. The platform's own API keys are a different kind: they don't spend the
+/// M Plan quota and Credits.
+pub const MINIMAX_PLAN_URL: &str = "https://platform.minimax.io/console/plan";
 /// Where the MiniMax key is checked: the list of models, asked with the key.
 const MINIMAX_MODELS_URL: &str = "https://api.minimax.io/anthropic/v1/models";
+/// Where a key the list accepts is tried with a request of its own.
+const MINIMAX_TRIAL_URL: &str = "https://api.minimax.io/anthropic/v1/messages";
+/// How much the trial request may write.
+const MINIMAX_TRIAL_TOKENS: u32 = 16;
 
 /// MiniMax in `models.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -534,6 +541,8 @@ pub enum KeyCheck {
     Valid,
     Rejected,
     Offline,
+    /// MiniMax accepts the key, but a request has nothing to charge (HTTP 402).
+    NoBalance,
 }
 
 fn check_agent() -> ureq::Agent {
@@ -550,11 +559,39 @@ pub fn check_key(plan: Plan, key: &str) -> KeyCheck {
     classify(check_agent().get(plan.models_url()).header("Authorization", format!("Bearer {}", key.trim())).call().map(|response| response.status().as_u16()))
 }
 
-/// Whether MiniMax accepts the key: its Anthropic list of models is requested with it (a wrong key gets 401).
-/// Blocking — run it in the background.
+/// Whether MiniMax will work with the key. Blocking — run it in the background.
+///
+/// First its Anthropic list of models is requested with it (a wrong key gets 401) — but the list is no judge of the
+/// key's kind: it answers 200 to an M Plan key and to a standard platform key alike, and the two aren't
+/// interchangeable. The M Plan quota and Credits are spent by the M Plan key only; a session holding a platform key
+/// is refused by every real request, with nothing to charge. So a key the list accepts makes the smallest request a
+/// session can make — a refusal to charge it means the key won't work. The trial costs a few tokens of what the key
+/// pays with; "the key is valid" always means a real request went through.
 pub fn check_minimax_key(key: &str) -> KeyCheck {
-    let request = check_agent().get(MINIMAX_MODELS_URL).header("X-Api-Key", key.trim()).header("anthropic-version", "2023-06-01");
-    classify(request.call().map(|response| response.status().as_u16()))
+    let agent = check_agent();
+    let request = agent.get(MINIMAX_MODELS_URL).header("X-Api-Key", key.trim()).header("anthropic-version", "2023-06-01");
+    let listed = classify(request.call().map(|response| response.status().as_u16()));
+    if listed != KeyCheck::Valid {
+        return listed;
+    }
+    let body = json!({"model": MINIMAX_MODEL, "max_tokens": MINIMAX_TRIAL_TOKENS, "messages": [{"role": "user", "content": "Say OK"}]}).to_string();
+    let request = agent
+        .post(MINIMAX_TRIAL_URL)
+        .header("Authorization", format!("Bearer {}", key.trim()))
+        .header("anthropic-version", "2023-06-01")
+        .content_type("application/json")
+        .send(body);
+    classify_trial(request.map(|response| response.status().as_u16()))
+}
+
+/// The verdict of the trial request. Two answers are about the key: a refusal to charge it, and a refusal of the key
+/// itself. Anything else — a limit, a whim of the model, no answer in time — leaves the verdict of the list in force.
+fn classify_trial<E>(status: Result<u16, E>) -> KeyCheck {
+    match status {
+        Ok(402) => KeyCheck::NoBalance,
+        Ok(401 | 403) => KeyCheck::Rejected,
+        _ => KeyCheck::Valid,
+    }
 }
 
 fn classify<E>(status: Result<u16, E>) -> KeyCheck {
@@ -662,6 +699,26 @@ mod tests {
         assert_eq!(provider_of_model("claude-opus-5-5"), Provider::Claude);
         assert_eq!(provider_of_model("opus"), Provider::Claude);
         assert_eq!(provider_from_key(provider_key(Provider::Minimax)), Some(Provider::Minimax));
+    }
+
+    #[test]
+    fn a_key_the_list_accepts_is_judged_by_a_real_request() {
+        assert_eq!(classify_trial::<()>(Ok(402)), KeyCheck::NoBalance);
+        assert_eq!(classify_trial::<()>(Ok(401)), KeyCheck::Rejected);
+        assert_eq!(classify_trial::<()>(Ok(403)), KeyCheck::Rejected);
+        // A limit, a whim of the model, no answer in time: nothing about the key.
+        for status in [200, 400, 404, 429, 500] {
+            assert_eq!(classify_trial::<()>(Ok(status)), KeyCheck::Valid, "{status}");
+        }
+        assert_eq!(classify_trial::<()>(Err(())), KeyCheck::Valid);
+    }
+
+    /// `PULT_MINIMAX_KEY=<key>` — the real MiniMax, both steps. Prints the verdict, never the key.
+    #[test]
+    #[ignore]
+    fn live_minimax_key_check() {
+        let Ok(key) = std::env::var("PULT_MINIMAX_KEY") else { return };
+        println!("{:?}", check_minimax_key(&key));
     }
 
     #[test]

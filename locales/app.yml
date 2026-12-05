@@ -1842,8 +1842,11 @@ models:
     ru: MiniMax
     en: MiniMax
   mm_off_hint:
-    ru: Модели MiniMax для отдельных проектов. Нужен API-ключ M Plan с minimax.io.
-    en: MiniMax models for the projects you choose. Needs an M Plan API key from minimax.io.
+    ru: Модели MiniMax для отдельных проектов. Нужен ключ M Plan со страницы Plan Details — только он расходует квоту и кредиты M Plan.
+    en: MiniMax models for the projects you choose. Needs an M Plan API key from Plan Details — only that key spends M Plan quota and Credits.
+  mm_plan_link:
+    ru: Открыть Plan Details
+    en: Open Plan Details
   mm_connect:
     ru: Подключить MiniMax…
     en: Connect MiniMax…
@@ -1859,6 +1862,9 @@ models:
   mm_key_offline:
     ru: Нет связи с MiniMax — ключ сохранён
     en: Can’t reach MiniMax — key saved
+  mm_key_no_balance:
+    ru: Ключ принят, но платить нечем. Кредиты и квоту M Plan расходует только ключ M Plan со страницы Plan Details; обычный ключ платформы платит с баланса платформы.
+    en: The key is accepted, but there is nothing to pay with. Only an M Plan API key from Plan Details spends M Plan quota and Credits; a standard platform key is charged to the platform balance.
   mm_model_title:
     ru: Модель
     en: Model

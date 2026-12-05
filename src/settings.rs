@@ -61,7 +61,7 @@ struct SyncUi {
     sent_at: u64,
 }
 
-/// Where the check of the GLM key stands.
+/// Where the check of a provider's key stands (GLM, MiniMax).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Check {
     Idle,
@@ -69,6 +69,8 @@ enum Check {
     Ok,
     Rejected,
     Offline,
+    /// The provider accepts the key, but a request has nothing to charge (MiniMax).
+    NoBalance,
 }
 
 /// The "Models" page.
@@ -1498,9 +1500,8 @@ impl SettingsView {
         let key_item = key_row(
             self.models.key.clone(),
             self.models.check,
+            KeyNotes { empty: t("models.key_empty"), offline: t("models.key_offline"), no_balance: None },
             cx,
-            t("models.key_empty"),
-            t("models.key_offline"),
         );
 
         let (main_write, small_write) = (workspace.clone(), workspace.clone());
@@ -1589,14 +1590,18 @@ impl SettingsView {
                     )
             }));
         }
-        // MiniMax: the same three states as GLM; no plan and no model to choose (one address, one model).
+        // MiniMax: the same states as GLM, plus one of its own — there are two kinds of MiniMax keys; no plan and no
+        // model to choose (one address, one model).
         let mut minimax = SettingGroup::new().item(group_heading(t("models.mm_group")));
         let mm_key_item = key_row(
             self.models.mm_key.clone(),
             self.models.mm_check,
+            KeyNotes {
+                empty: t("models.mm_key_empty"),
+                offline: t("models.mm_key_offline"),
+                no_balance: Some((t("models.mm_key_no_balance"), t("models.mm_plan_link"), models::MINIMAX_PLAN_URL)),
+            },
             cx,
-            t("models.mm_key_empty"),
-            t("models.mm_key_offline"),
         );
         if mm_connected {
             let disconnect = disconnect_handler(view.clone(), workspace.clone(), models::Provider::Minimax, mm_projects);
@@ -1664,7 +1669,10 @@ impl SettingsView {
                             .flex_1()
                             .min_w_0()
                             .child(Label::new(t("models.glm_off_title")).text_sm())
-                            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("models.mm_off_hint"))),
+                            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("models.mm_off_hint")))
+                            // The page with the M Plan key: the platform's own API keys look just as official and
+                            // don't spend the M Plan quota and Credits.
+                            .child(div().mt_0p5().child(plan_page("models-mm-plan-page", t("models.mm_plan_link"), models::MINIMAX_PLAN_URL))),
                     )
                     .child(
                         Button::new("models-mm-connect")
@@ -1695,6 +1703,7 @@ impl SettingsView {
     }
 
     /// MiniMax's key field was committed (Enter, leaving the field): save the key and check it.
+    /// `force` — check even if the key is the same and was already found valid.
     fn minimax_key_commit(&mut self, force: bool, cx: &mut Context<Self>) {
         let value = self.models.mm_key.read(cx).value().trim().to_string();
         let paths = crate::sync::Paths::real();
@@ -1724,9 +1733,11 @@ impl SettingsView {
                     models::KeyCheck::Valid => Check::Ok,
                     models::KeyCheck::Rejected => Check::Rejected,
                     models::KeyCheck::Offline => Check::Offline,
+                    models::KeyCheck::NoBalance => Check::NoBalance,
                 };
-                // A key that doesn't fit isn't MiniMax connected: it stays in the field, not in the settings.
-                if this.models.mm_check == Check::Rejected {
+                // A key that doesn't fit — or has nothing to pay with — isn't MiniMax connected: it stays in the
+                // field, not in the settings.
+                if matches!(this.models.mm_check, Check::Rejected | Check::NoBalance) {
                     this.models.mm_connecting = true;
                     edit_config(&this.workspace, cx, |config| config.minimax.key.clear());
                 }
@@ -1770,7 +1781,8 @@ impl SettingsView {
                 }
                 this.models.check = match result {
                     models::KeyCheck::Valid => Check::Ok,
-                    models::KeyCheck::Rejected => Check::Rejected,
+                    // Z.ai's list of models never says this: a key it accepts works.
+                    models::KeyCheck::Rejected | models::KeyCheck::NoBalance => Check::Rejected,
                     models::KeyCheck::Offline => Check::Offline,
                 };
                 // A key that doesn't fit isn't GLM connected: it stays in the field, not in the settings.
@@ -1785,19 +1797,40 @@ impl SettingsView {
     }
 }
 
+/// A web page named on its own line under a text: the kit's link — reachable with Tab, opened with Enter or Space.
+fn plan_page(id: &'static str, label: &'static str, url: &'static str) -> impl IntoElement {
+    h_flex().child(Button::new(id).link().label(label).on_click(move |_, _, cx| cx.open_url(url)))
+}
+
+/// What the "API key" row says under its title, besides the words the check has for every provider.
+struct KeyNotes {
+    /// The field is empty.
+    empty: &'static str,
+    /// The provider didn't answer: the key is kept anyway.
+    offline: &'static str,
+    /// The provider accepts the key, but a request has nothing to charge — and the page to take the right key from,
+    /// as the link's label and address. MiniMax only: its standard platform keys don't spend the M Plan quota and
+    /// Credits. `None` where one kind of key is all the provider has.
+    no_balance: Option<(&'static str, &'static str, &'static str)>,
+}
+
 /// The "API key" row of a provider: the masked field and a line saying where its check stands.
-fn key_row(key: Entity<InputState>, check: Check, cx: &App, empty: &'static str, offline: &'static str) -> SettingItem {
+fn key_row(key: Entity<InputState>, check: Check, notes: KeyNotes, cx: &App) -> SettingItem {
     let has_key = !key.read(cx).value().trim().is_empty();
     SettingItem::render(move |_, _, cx| {
         let muted = cx.theme().muted_foreground;
-        let line: SharedString = match check {
-            Check::Checking => t("models.key_checking").into(),
-            Check::Ok => t("models.key_ok").into(),
-            Check::Rejected => t("models.key_rejected").into(),
-            Check::Offline => offline.into(),
-            Check::Idle if has_key => t("models.key_saved").into(),
-            Check::Idle => empty.into(),
+        // The line of the state, and the page to take the key from where the row asks for one.
+        let (line, page) = match (check, notes.no_balance) {
+            (Check::Checking, _) => (t("models.key_checking"), None),
+            (Check::Ok, _) => (t("models.key_ok"), None),
+            (Check::Rejected, _) | (Check::NoBalance, None) => (t("models.key_rejected"), None),
+            (Check::Offline, _) => (notes.offline, None),
+            (Check::NoBalance, Some((text, label, url))) => (text, Some((label, url))),
+            (Check::Idle, Some((_, label, url))) if !has_key => (notes.empty, Some((label, url))),
+            (Check::Idle, _) if has_key => (t("models.key_saved"), None),
+            (Check::Idle, _) => (notes.empty, None),
         };
+        let warned = matches!(check, Check::Rejected | Check::Offline | Check::NoBalance);
         h_flex()
             .w_full()
             .justify_between()
@@ -1811,10 +1844,12 @@ fn key_row(key: Entity<InputState>, check: Check, cx: &App, empty: &'static str,
                         .text_color(muted)
                         .when(check == Check::Checking, |row| row.child(div().mt_0p5().child(Spinner::new().small())))
                         .when(check == Check::Ok, |row| row.child(Icon::new(AssetIcon::Check).small().mt_0p5().text_color(cx.theme().success)))
-                        .when(matches!(check, Check::Rejected | Check::Offline), |row| {
-                            row.child(Icon::new(AssetIcon::TriangleAlert).small().mt_0p5().text_color(cx.theme().warning))
-                        })
-                        .child(div().flex_1().min_w_0().child(line)),
+                        .when(warned, |row| row.child(Icon::new(AssetIcon::TriangleAlert).small().mt_0p5().text_color(cx.theme().warning)))
+                        .child(
+                            v_flex().flex_1().min_w_0().gap_0p5().child(div().child(line)).when_some(page, |text, (label, url)| {
+                                text.child(plan_page("key-notes-page", label, url))
+                            }),
+                        ),
                 ),
             )
             .child(div().w(px(200.)).flex_shrink_0().child(Input::new(&key)))
@@ -2105,8 +2140,15 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
                 }
             }));
             let saved_mm = models::load(&crate::sync::Paths::real()).minimax.key;
+            // For checking the layout: `PULT_MM_CHECK=no-balance` — the field holds a key MiniMax accepted but had
+            // nothing to charge.
+            let (mm_preset, mm_check) = match std::env::var("PULT_MM_CHECK").as_deref() {
+                Ok("no-balance") => (Some("sk-op-00000000000000000000000000000000000000000000000000".to_string()), Check::NoBalance),
+                _ => (None, Check::Idle),
+            };
             let mm_key = cx.new(|cx| {
-                let mut state = InputState::new(window, cx).placeholder(t("models.mm_key_placeholder")).default_value(saved_mm.clone());
+                let mut state =
+                    InputState::new(window, cx).placeholder(t("models.mm_key_placeholder")).default_value(mm_preset.unwrap_or(saved_mm.clone()));
                 state.set_masked(true, window, cx);
                 state
             });
@@ -2123,8 +2165,8 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
                     check: Check::Idle,
                     connecting: false,
                     mm_key,
-                    mm_check: Check::Idle,
-                    mm_connecting: false,
+                    mm_check,
+                    mm_connecting: mm_check == Check::NoBalance,
                     shell_env: false,
                 },
                 languages: LanguagesUi { statuses: None, busy: Default::default(), errors: Default::default() },
