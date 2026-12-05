@@ -6,7 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar, WindowExt as _,
-    button::{Button, ButtonGroup, ButtonVariant, ButtonVariants as _},
+    button::{Button, ButtonVariant, ButtonVariants as _},
     progress::Progress,
     h_flex,
     alert::Alert,
@@ -21,7 +21,6 @@ use gpui_kit::{
     Styled as _, Subscription, WeakEntity, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px, size,
 };
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::base::Selectable as _;
 
 use crate::fclaude;
 use crate::i18n::{LangPref, count, t};
@@ -1059,30 +1058,22 @@ impl SettingsView {
         self.workspace.update(cx, |workspace, cx| workspace.fclaude_changed(cx)).unwrap_or_default()
     }
 
-    /// Change what sessions start with: on/off, the mode. Running sessions restart.
-    fn fclaude_set(&mut self, enabled: bool, fuckmode: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Change what sessions start with: through Fuck Claude or through Claude Code. Running sessions restart.
+    fn fclaude_set(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
         let data = sync::Paths::real().app;
         let mut settings = fclaude::settings(&data);
-        if (settings.enabled, settings.fuckmode) == (enabled, fuckmode) {
+        if settings.enabled == enabled {
             return;
         }
-        let mode_changed = settings.fuckmode != fuckmode;
         settings.enabled = enabled;
-        settings.fuckmode = fuckmode;
         if let Err(error) = fclaude::save_settings(&data, &settings) {
             window.push_notification(gpui_kit::component::notification::Notification::error(error), cx);
             return;
         }
         self.fclaude.settings = settings;
         let restarted = self.fclaude_restart(cx);
-        let head = if !enabled {
-            t("fclaude.now_claude").to_string()
-        } else if mode_changed {
-            if fuckmode { t("fclaude.now_fuckmode").to_string() } else { t("fclaude.now_normal").to_string() }
-        } else {
-            t("fclaude.now_fclaude").to_string()
-        };
-        window.push_notification(restart_note(head, "fclaude.restart_lead", restarted), cx);
+        let head = if enabled { t("fclaude.now_fclaude") } else { t("fclaude.now_claude") };
+        window.push_notification(restart_note(head.to_string(), "fclaude.restart_lead", restarted), cx);
         cx.notify();
     }
 
@@ -1105,6 +1096,7 @@ impl SettingsView {
         let ui = &self.fclaude;
         let settings = ui.settings.clone();
         let present = ui.present;
+        let usable = fclaude::usable(&settings);
         let checking = ui.checking;
         let failure = ui.failure;
         let latest = ui.latest.clone();
@@ -1119,6 +1111,15 @@ impl SettingsView {
         // The program is gone though it was installed and on: sessions run on Claude Code meanwhile.
         if !present && settings.enabled {
             group = group.item(SettingItem::render(|_, _, cx| warning(t("fclaude.missing").into(), cx).into_any_element()));
+        }
+        // A build older than the first single-mode one: started without a flag it would run its since removed normal
+        // mode, so the sessions stay on Claude Code until it is updated.
+        if present && !usable {
+            let text: SharedString = match settings.version.as_deref() {
+                Some(have) => tr!("fclaude.too_old", have = have, need = fclaude::SINGLE_BUILD).into(),
+                None => tr!("fclaude.too_old_unknown", need = fclaude::SINGLE_BUILD).into(),
+            };
+            group = group.item(SettingItem::render(move |_, _, cx| warning(text.clone(), cx).into_any_element()));
         }
         // The version row: what is installed or can be, the install on its way, a failure.
         let (title, line): (&'static str, SharedString) = match (installing, present) {
@@ -1233,10 +1234,12 @@ impl SettingsView {
         if present {
             let (total, done, waiting) = progress;
             let restarting = done < total;
-            let hint: SharedString = if !settings.enabled {
-                t("fclaude.switch_hint").into()
-            } else {
-                count(total as u64, "fclaude.through").into()
+            let hint: SharedString = match (settings.enabled, usable) {
+                (true, true) if restarting => SharedString::default(),
+                (true, true) => count(total as u64, "fclaude.through").into(),
+                (false, true) => t("fclaude.switch_hint").into(),
+                // Off until the build is updated: the warning above says so.
+                (_, false) => SharedString::default(),
             };
             let (read, write) = (view.clone(), view.clone());
             group = group.item(
@@ -1251,16 +1254,14 @@ impl SettingsView {
                             // that window again from here fails silently. Run it once the current update is done.
                             cx.defer(move |cx| {
                                 let _ = window.update(cx, |_, window, cx| {
-                                    view.update(cx, |this, cx| {
-                                        let fuckmode = this.fclaude.settings.fuckmode;
-                                        this.fclaude_set(on, fuckmode, window, cx)
-                                    })
+                                    view.update(cx, |view, cx| view.fclaude_set(on, window, cx))
                                 });
                             });
                         },
                     ),
                 )
-                .description(if settings.enabled && restarting { SharedString::default() } else { hint }),
+                .disabled(!usable)
+                .description(hint),
             );
             if settings.enabled && restarting {
                 let line: SharedString = if waiting > 0 {
@@ -1276,37 +1277,6 @@ impl SettingsView {
                         .text_color(cx.theme().muted_foreground)
                         .child(Spinner::new().small())
                         .child(line.clone())
-                        .into_any_element()
-                }));
-            }
-            if settings.enabled {
-                let mode = view.clone();
-                let fuckmode = settings.fuckmode;
-                group = group.item(SettingItem::render(move |_, _, cx| {
-                    let mode = mode.clone();
-                    h_flex()
-                        .w_full()
-                        .justify_between()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Label::new(t("fclaude.mode")).text_sm())
-                                .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("fclaude.mode_hint"))),
-                        )
-                        .child(
-                            ButtonGroup::new("fclaude-mode")
-                                .outline()
-                                .disabled(restarting)
-                                .child(Button::new("fclaude-mode-normal").label(t("fclaude.normal")).selected(!fuckmode))
-                                .child(Button::new("fclaude-mode-fuck").label(t("fclaude.fuckmode")).selected(fuckmode))
-                                .on_click(move |selected: &Vec<usize>, window, cx| {
-                                    let fuckmode = selected.contains(&1);
-                                    let _ = mode.update(cx, |this, cx| this.fclaude_set(true, fuckmode, window, cx));
-                                }),
-                        )
                         .into_any_element()
                 }));
             }

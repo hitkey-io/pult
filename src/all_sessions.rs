@@ -763,7 +763,7 @@ impl Chrome {
                 .px_5()
                 .pb_2()
                 .child(
-                    // The same control as every other two-way choice in Pult ("Claude | GLM", "Normal | Fuckmode").
+                    // The same control as every other two-way choice in Pult ("Claude | GLM", "No project | All").
                     gpui_kit::component::button::ButtonGroup::new("sessions-tabs")
                         .outline()
                         // Each button switches by itself: the group's own callback hears only the mouse, so Enter and

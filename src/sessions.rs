@@ -68,7 +68,8 @@ pub struct Agent {
     /// The program behind the session when it isn't Claude Code itself: `fclaude` (its record says so).
     #[serde(skip)]
     pub engine: Option<String>,
-    /// What answers in that program: `normal` or `fuckmode`.
+    /// What answers in that program: Fuck Claude's own agent (`fuckmode`). Builds before 2.1.332-159 also had
+    /// `normal`, where Claude Code answered.
     #[serde(skip)]
     pub mode: Option<String>,
 }
@@ -152,7 +153,7 @@ pub struct Live {
     pub cwd: Option<PathBuf>,
     /// `fclaude` when Fuck Claude runs the session; Claude Code writes no such field.
     pub engine: Option<String>,
-    /// Fuck Claude's mode: `normal` or `fuckmode`.
+    /// Fuck Claude's mode: `fuckmode`; builds before 2.1.332-159 also wrote `normal`.
     pub mode: Option<String>,
     /// Processes this one started to run the same conversation (Fuck Claude's `claude` for a turn): not a second
     /// window on it.

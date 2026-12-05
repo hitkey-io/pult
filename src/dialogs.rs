@@ -47,8 +47,6 @@ pub enum PaletteAction {
     UseProvider(crate::models::Provider),
     /// Settings, the Models page.
     ModelsSettings,
-    /// Turn Fuckmode on or off for all sessions.
-    Fuckmode(bool),
     /// Settings, the Fuck Claude page.
     FclaudeSettings,
 }
@@ -67,8 +65,8 @@ pub struct CurrentCommands {
     pub clone: Option<String>,
     /// Who Claude Code talks to now: the switch command offers the other one.
     pub provider: crate::models::Provider,
-    /// Fuck Claude is installed (`Some`), and whether Fuckmode is on while sessions run through it (`Some(Some)`).
-    pub fuckmode: Option<Option<bool>>,
+    /// Fuck Claude is installed: its page of the settings can be opened.
+    pub fclaude: bool,
 }
 
 /// A search window row: label on the left, hint on the right (path or shortcut).
@@ -137,11 +135,7 @@ pub fn open_palette(
         commands.push((&*label.leak(), "", PaletteAction::RestartSession));
     }
     commands.push((t("common.pause_all_except_current"), "", PaletteAction::PauseOthers));
-    if let Some(fuckmode) = current.fuckmode {
-        if let Some(on) = fuckmode {
-            let label = if on { t("fclaude.palette_off") } else { t("fclaude.palette_on") };
-            commands.push((label, "", PaletteAction::Fuckmode(!on)));
-        }
+    if current.fclaude {
         commands.push((t("fclaude.palette_settings"), "", PaletteAction::FclaudeSettings));
     }
     commands.extend([

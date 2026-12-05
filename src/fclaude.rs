@@ -1,10 +1,10 @@
 //! Fuck Claude (`fclaude`): an experimental stand-in for the `claude` program that Pult can run its sessions
-//! through. It takes Claude Code's flags, writes the same live registry and transcripts, and answers either through
-//! the installed `claude` (the normal mode) or through its own agent (`--fuckmode`).
+//! through. It takes Claude Code's flags, writes the same live registry and transcripts, and answers with its own
+//! agent, without Claude Code.
 //!
 //! Pult installs its own copy from the published build (`MANIFEST`) into its data folder and never uses another
-//! one. Two settings for all sessions of this computer: run them through Fuck Claude, and the mode. A copy that is
-//! gone or doesn't start leaves the sessions on Claude Code.
+//! one. One setting for all sessions of this computer: run them through Fuck Claude. A copy that is gone, doesn't
+//! start or is older than the first single-mode build (`SINGLE_BUILD`) leaves the sessions on Claude Code.
 
 use sha2::{Digest as _, Sha256};
 use std::fs;
@@ -30,12 +30,9 @@ pub struct Build {
 /// What this computer chose and has: `settings.json` beside the program in Pult's data folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
-    /// Sessions run through Fuck Claude.
+    /// Sessions run through Fuck Claude. A build older than `SINGLE_BUILD` is not started, whatever this says.
     #[serde(default)]
     pub enabled: bool,
-    /// The mode of all sessions: Fuck Claude's own agent instead of Claude Code.
-    #[serde(default)]
-    pub fuckmode: bool,
     /// The published version that is installed.
     #[serde(default)]
     pub version: Option<String>,
@@ -98,19 +95,28 @@ pub fn starts(program: &Path) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
     Claude,
-    Fclaude { fuckmode: bool },
+    Fclaude,
 }
 
-/// The engine of a new launch: Fuck Claude when it is on and its program is in place.
+/// The first build with a single mode: started without a flag, it answers with its own agent. Pult passes no flag,
+/// so an older build would quietly start its since removed normal mode, where Claude Code answered.
+pub const SINGLE_BUILD: &str = "2.1.332-159";
+
+/// Whether the installed build can be started without a flag: a known version that is not older than `SINGLE_BUILD`.
+pub fn usable(settings: &Settings) -> bool {
+    settings.version.as_deref().is_some_and(|version| !newer(SINGLE_BUILD, version))
+}
+
+/// The engine of a new launch: Fuck Claude when it is on, its program is in place and the build is usable.
 pub fn engine(data: &Path) -> Engine {
     let settings = settings(data);
-    if settings.enabled && present(data) { Engine::Fclaude { fuckmode: settings.fuckmode } } else { Engine::Claude }
+    if settings.enabled && present(data) && usable(&settings) { Engine::Fclaude } else { Engine::Claude }
 }
 
-/// Run a session through Fuck Claude instead of `claude`: the same arguments (it takes Claude Code's flags), plus
-/// `--fuckmode` in that mode. The `claude` the login environment found is handed over as `CLAUDE_BIN`, so the
-/// normal mode answers with the same Claude Code as a session without Fuck Claude.
-pub fn wrap(launch: crate::sessions::Launch, program: &Path, fuckmode: bool) -> crate::sessions::Launch {
+/// Run a session through Fuck Claude instead of `claude`: the same arguments, as it takes Claude Code's flags. The
+/// `claude` the login environment found is handed over as `CLAUDE_BIN`: the program takes dialogs, subcommands and
+/// its version from it.
+pub fn wrap(launch: crate::sessions::Launch, program: &Path) -> crate::sessions::Launch {
     let crate::sessions::Launch { program: claude, mut args, mut env } = launch;
     // Without a login environment the launch is `zsh -lc 'exec claude "$@"' claude <args>`: the arguments start
     // after the first three.
@@ -119,9 +125,6 @@ pub fn wrap(launch: crate::sessions::Launch, program: &Path, fuckmode: bool) -> 
     } else {
         env.retain(|(name, _)| name != "CLAUDE_BIN");
         env.push(("CLAUDE_BIN".to_string(), claude.to_string_lossy().into_owned()));
-    }
-    if fuckmode {
-        args.insert(0, "--fuckmode".to_string());
     }
     crate::sessions::Launch { program: program.to_path_buf(), args, env }
 }
@@ -284,17 +287,30 @@ mod tests {
             args: vec!["--resume".into(), "x".into()],
             env: vec![("PATH".into(), "/bin".into())],
         };
-        let wrapped = wrap(launch.clone(), Path::new("/data/fclaude/fclaude"), false);
+        let wrapped = wrap(launch, Path::new("/data/fclaude/fclaude"));
         assert_eq!(wrapped.program, PathBuf::from("/data/fclaude/fclaude"));
         assert_eq!(wrapped.args, ["--resume", "x"]);
         assert!(wrapped.env.contains(&("CLAUDE_BIN".into(), "/opt/tools/claude".into())));
-        assert_eq!(wrap(launch, Path::new("/f"), true).args[0], "--fuckmode");
         let shell = Launch {
             program: PathBuf::from("/bin/zsh"),
             args: vec!["-lc".into(), "exec …".into(), "claude".into(), "--resume".into(), "x".into()],
             env: Vec::new(),
         };
-        assert_eq!(wrap(shell, Path::new("/f"), false).args, ["--resume", "x"]);
+        assert_eq!(wrap(shell, Path::new("/f")).args, ["--resume", "x"]);
+    }
+
+    /// Pult passes no flag: a build that needed `--fuckmode` is not started.
+    #[test]
+    fn only_a_build_with_a_single_mode_is_started() {
+        let mut settings = Settings { version: Some(SINGLE_BUILD.into()), ..Default::default() };
+        assert!(usable(&settings));
+        settings.version = Some("2.1.333-1".into());
+        assert!(usable(&settings));
+        settings.version = Some("2.1.332-158".into());
+        assert!(!usable(&settings));
+        // Installed, but which build isn't written down.
+        settings.version = None;
+        assert!(!usable(&settings));
     }
 
     /// The real published build into `PULT_FCLAUDE_DATA`:
@@ -316,12 +332,23 @@ mod tests {
     fn sessions_stay_on_claude_until_the_program_is_there() {
         let data = std::env::temp_dir().join(format!("pult-fclaude-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
-        save_settings(&data, &Settings { enabled: true, fuckmode: true, version: Some("1-1".into()) }).unwrap();
+        // A file in the old form, with the mode that no longer exists: read as on.
+        fs::create_dir_all(folder(&data)).unwrap();
+        fs::write(settings_path(&data), r#"{"enabled":true,"fuckmode":true,"version":"2.1.332-159"}"#).unwrap();
+        assert!(settings(&data).enabled);
         assert_eq!(engine(&data), Engine::Claude);
+        let read = settings(&data);
+        save_settings(&data, &read).unwrap();
+        assert!(!fs::read_to_string(settings_path(&data)).unwrap().contains("fuckmode"));
         fs::write(program(&data), "#!/bin/sh\n").unwrap();
         use std::os::unix::fs::PermissionsExt as _;
         fs::set_permissions(program(&data), fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(engine(&data), Engine::Fclaude { fuckmode: true });
+        assert_eq!(engine(&data), Engine::Fclaude);
+        // Still on, but a build that needs the flag Pult no longer passes.
+        let mut old = settings(&data);
+        old.version = Some("2.1.332-158".into());
+        save_settings(&data, &old).unwrap();
+        assert_eq!(engine(&data), Engine::Claude);
         remove(&data).unwrap();
         assert_eq!((engine(&data), settings(&data)), (Engine::Claude, Settings::default()));
         let _ = fs::remove_dir_all(&data);
