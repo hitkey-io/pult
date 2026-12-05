@@ -1,0 +1,2 @@
+MiniMax: a key is checked with a trial request, so a key that has nothing to pay with — a standard platform key instead of an M Plan one — is reported in Settings instead of failing in the session with “insufficient balance”
+Settings → Models has a link to the page with the M Plan key (Plan Details)
