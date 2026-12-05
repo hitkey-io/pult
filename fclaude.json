@@ -1,12 +1,12 @@
 {
-  "version": "2.1.332-158",
-  "sha256": "1b2542a85e728dfd41106e05ae9089e283869fb4712469f94de153390dd28ce9",
-  "size": 4989251,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-158/fclaude-macos.zip",
+  "version": "2.1.332-159",
+  "sha256": "c71a7e8a43dab12cc0facb7ef0e75e36a1b3abf3a73903c38ac8f5677e4862bf",
+  "size": 4874498,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-159/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Claude in Chrome in the standalone agent: with it on, the model gets the browser tools of the original (17 of its 20; listing and switching browsers need its relay) and /chrome opens the program's own settings dialog in fuckmode",
-    "The browser tools speak to the extension in clear text, so it asks in Chrome before each action that needs a permission, also in a session that asks nobody",
-    "/login works in fuckmode again: it opens the login dialog of the installed claude"
+    "Единственный режим — standalone-агент (fuckmode): обычный режим, где ход отвечал установленный claude, удалён вместе со всем, что его обслуживало",
+    "--fuckmode и FORGE_FUCKMODE больше не принимаются: Пульт 0.8.x и старше с включённым Fuckmode не запустит сессию, пока не выйдет новая версия Пульта",
+    "--mcp-config и --strict-mcp-config теперь доходят до MCP-клиента программы"
   ]
 }
