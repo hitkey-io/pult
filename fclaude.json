@@ -1,12 +1,14 @@
 {
-  "version": "2.1.332-171",
-  "sha256": "ace61c41e87bbcfe75dc1882e23900b950fe424cb3e21535d427a380bc88e0e5",
-  "size": 4842941,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-171/fclaude-macos.zip",
+  "version": "2.1.332-172",
+  "sha256": "01b1f2de82ef1b74f3f8d92a4b55a80e7141f18d8a1d5f0dd067ed7d700b192d",
+  "size": 4859435,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-172/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Sessions on Claude answer again: the request to the model is as it was in 2.1.332-159. Build 168 had sent Claude Code's own request and the API refused it with \"400 messages.1.output_config: Extra inputs are not permitted\"",
-    "A terminal session leaves when its terminal disappears, as Claude Code does; before, it waited for keys that never came",
-    "Everything else of 168 stays: the Stop hook that objects round after round, the registry record, the sign-in from the credentials file, the compact block of a running command that scrolls with the conversation and \"Jump to bottom\", the folded summary row of reads and shell commands, the slash-command list above the input, the header \"Claude Code\""
+    "The cursor stays in the input line during a turn, and the mode row is the last row of the window in the full screen",
+    "The block of a running command reads as in Claude Code: \"⏺ Counting slowly · 13s\", with the bullet that blinks while it runs",
+    "A failed edit shows \"⎿  Couldn't edit file\", a file written over an older one an empty row, as in Claude Code",
+    "A session whose terminal disappears leaves at once",
+    "Sessions on Claude answer: the request to the model is as it was in 2.1.332-159"
   ]
 }
