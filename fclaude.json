@@ -1,14 +1,13 @@
 {
-  "version": "2.1.332-175",
-  "sha256": "0efd6e6146cce0042e1d2b64ffaf2f4d36092b38ec664b0ef99dbbe3c944377d",
-  "size": 4868766,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-175/fclaude-macos.zip",
+  "version": "2.1.332-177",
+  "sha256": "93d0c41767fde42999425795eba2376d1074957293af92be47ec262d81a41d75",
+  "size": 4874095,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-177/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "When the command list opens, the conversation keeps its first row and one empty row stands between it and the list; the list is as high as the rows it shows; \"No commands match\" is said once, above the input box; /subtask is no longer listed",
-    "A finished WebFetch shows what it got: \"⎿  Received 1.8KB (200 OK)\"",
-    "The status reports of a terminal session follow the original's: what a running tool does, what is waited for, idle after a turn that was cut short, working before an error",
-    "A Stop hook's objection is drawn as the original draws it: \"⏺ Ran 1 stop hook\", \"⎿  Stop hook reported a problem\"",
+    "The dialog that shows a plan longer than the window keeps the choices on the screen: the plan scrolls under the wheel, a row a notch. Before, the plan filled the window and the choices could not be seen or reached",
+    "The dialog without a plan stands at the bottom of the window, under the conversation",
+    "The command list's window on a narrow terminal follows the rows of its entries, and a long description is cut at the column",
     "Sessions on Claude answer: the request to the model is as it was in 2.1.332-159"
   ]
 }
