@@ -5,8 +5,8 @@
   "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-159/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Единственный режим — standalone-агент (fuckmode): обычный режим, где ход отвечал установленный claude, удалён вместе со всем, что его обслуживало",
-    "--fuckmode и FORGE_FUCKMODE больше не принимаются: Пульт 0.8.x и старше с включённым Fuckmode не запустит сессию, пока не выйдет новая версия Пульта",
-    "--mcp-config и --strict-mcp-config теперь доходят до MCP-клиента программы"
+    "The standalone agent (fuckmode) is the only mode: the plain mode, where a turn was answered by the installed claude, is removed with everything that served it",
+    "--fuckmode and FORGE_FUCKMODE are no longer accepted: Pult 0.8.x and older with Fuckmode on will not start a session until a Pult version without the flag is out",
+    "--mcp-config and --strict-mcp-config now reach the program's own MCP client"
   ]
 }
