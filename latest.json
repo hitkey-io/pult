@@ -1,9 +1,9 @@
 {
-  "version": "0.7.3",
-  "sha256": "24c1618fd5c163bfebf55cb18f741d0774358839c5ed48390bf3c64882a71ce3",
-  "size": 16849644,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.7.3/Pult-0.7.3.dmg",
+  "version": "0.7.4",
+  "sha256": "c07c5421f325c84be84d2e79c6a0a71de5ef2b4e7a792a269962b79598e11259",
+  "size": 16850168,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.7.4/Pult-0.7.4.dmg",
   "notes": [
-    "The \"No project\" count and the sidebar badge show how many folders wait in the list, not how many sessions are inside them"
+    "The Folders page of Settings has its name back (it showed \"settings.folders\")"
   ]
 }
