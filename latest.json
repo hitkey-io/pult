@@ -1,10 +1,10 @@
 {
-  "version": "0.8.1",
-  "sha256": "cfa2c02b7664fbfe5341906d1c89fd1d1ddd24d235b5b0d0239543c5af792cda",
-  "size": 16803470,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.8.1/Pult-0.8.1.dmg",
+  "version": "0.8.2",
+  "sha256": "9d75fb026fbfaef90a1908a85db5766f75a865a1958891d62baeda7641bdef06",
+  "size": 16800177,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.8.2/Pult-0.8.2.dmg",
   "notes": [
-    "MiniMax: a key is checked with a trial request, so a key that has nothing to pay with — a standard platform key instead of an M Plan one — is reported in Settings instead of failing in the session with “insufficient balance”",
-    "Settings → Models has a link to the page with the M Plan key (Plan Details)"
+    "Fuck Claude has a single mode: Pult starts sessions through fclaude without a flag, as its build 2.1.332-159 does; the \"Normal | Fuckmode\" switch, the palette commands of the mode and its notifications are gone",
+    "A Fuck Claude build older than 2.1.332-159 is not started: its sessions run through Claude Code, and Settings → Fuck Claude says so and offers \"Update\""
   ]
 }
