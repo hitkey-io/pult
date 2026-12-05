@@ -1,0 +1,2 @@
+Fuck Claude has a single mode: Pult starts sessions through fclaude without a flag, as its build 2.1.332-159 does; the "Normal | Fuckmode" switch, the palette commands of the mode and its notifications are gone
+A Fuck Claude build older than 2.1.332-159 is not started: its sessions run through Claude Code, and Settings → Fuck Claude says so and offers "Update"
