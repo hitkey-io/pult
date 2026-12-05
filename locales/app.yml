@@ -558,6 +558,9 @@ settings:
   too_large_to_send_skipped:
     en: ". Too large to send: %{skipped}"
     ru: ". Слишком большие и не отправляются: %{skipped}"
+  folders:
+    en: "Folders"
+    ru: "Папки"
   general:
     en: "General"
     ru: "Основные"
@@ -2447,6 +2450,9 @@ fclaude:
     en: "Fuck Claude settings…"
     ru: "Настройки Fuck Claude…"
 sessions_all:
+  search_placeholder:
+    en: "Search titles and messages"
+    ru: "Поиск по названию и сообщениям"
   title:
     en: "All sessions"
     ru: "Все сессии"

@@ -184,4 +184,73 @@ mod tests {
         close(current.take(), &mut missing);
         assert!(missing.is_empty(), "keys without both languages: {missing:?}");
     }
+
+    /// Every key the code asks for is in `locales/app.yml`. A key removed with the place that used it shows as
+    /// its own name on screen (`settings.folders` as a page title, 0.7.1–0.7.3).
+    #[test]
+    fn every_key_the_code_asks_for_exists() {
+        let text = include_str!("../locales/app.yml");
+        // `section.key` for every `ru:`/`en:` leaf, and for the plural groups above them (`one:`, `few:`, `many:`).
+        let mut keys = std::collections::BTreeSet::new();
+        let plurals = ["one", "few", "many", "other"];
+        let mut path: Vec<(usize, String)> = Vec::new();
+        for line in text.lines().filter(|line| !line.trim().is_empty() && !line.starts_with('_')) {
+            let indent = line.len() - line.trim_start().len();
+            let (name, _) = line.trim().split_once(':').expect("key: value");
+            path.retain(|(level, _)| *level < indent);
+            if name == "ru" || name == "en" {
+                let names: Vec<&str> = path.iter().map(|(_, part)| part.as_str()).collect();
+                let leaf = names.last().copied().unwrap_or("");
+                let named = if plurals.contains(&leaf) { &names[..names.len() - 1] } else { &names[..] };
+                keys.insert(named.join("."));
+            } else {
+                path.push((indent, name.to_string()));
+            }
+        }
+        // `t("…")`, `count(n, "…")`, `tr!("…", …)`: the quoted word right after the call's opening parenthesis.
+        let calls = ["t(", "count(", "tr!("];
+        let mut missing = std::collections::BTreeSet::new();
+        for file in glob("src") {
+            let source = std::fs::read_to_string(&file).unwrap_or_default();
+            for (index, line) in source.lines().enumerate() {
+                for call in calls {
+                    let mut rest = line;
+                    while let Some(at) = rest.find(call) {
+                        let after = &rest[at + call.len()..];
+                        let key = after.strip_prefix('"').and_then(|after| after.split_once('"').map(|(key, _)| key));
+                        let is_key = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+                        if let Some(key) = key
+                            && let Some((section, name)) = key.split_once('.')
+                            && section != "section"
+                            && is_key(section)
+                            && is_key(name)
+                            && !keys.contains(key)
+                        {
+                            missing.insert(format!("{}:{}: {key}", file.display(), index + 1));
+                        }
+                        rest = after;
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "keys the code asks for that are not in locales/app.yml: {missing:?}");
+    }
+
+    /// Every `.rs` file under `folder`, at any depth.
+    fn glob(folder: &str) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![std::path::PathBuf::from(folder)];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.filter_map(Result::ok) {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        out
+    }
 }
