@@ -1,14 +1,14 @@
 {
-  "version": "2.1.332-172",
-  "sha256": "01b1f2de82ef1b74f3f8d92a4b55a80e7141f18d8a1d5f0dd067ed7d700b192d",
-  "size": 4859435,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-172/fclaude-macos.zip",
+  "version": "2.1.332-175",
+  "sha256": "0efd6e6146cce0042e1d2b64ffaf2f4d36092b38ec664b0ef99dbbe3c944377d",
+  "size": 4868766,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-175/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The cursor stays in the input line during a turn, and the mode row is the last row of the window in the full screen",
-    "The block of a running command reads as in Claude Code: \"⏺ Counting slowly · 13s\", with the bullet that blinks while it runs",
-    "A failed edit shows \"⎿  Couldn't edit file\", a file written over an older one an empty row, as in Claude Code",
-    "A session whose terminal disappears leaves at once",
+    "When the command list opens, the conversation keeps its first row and one empty row stands between it and the list; the list is as high as the rows it shows; \"No commands match\" is said once, above the input box; /subtask is no longer listed",
+    "A finished WebFetch shows what it got: \"⎿  Received 1.8KB (200 OK)\"",
+    "The status reports of a terminal session follow the original's: what a running tool does, what is waited for, idle after a turn that was cut short, working before an error",
+    "A Stop hook's objection is drawn as the original draws it: \"⏺ Ran 1 stop hook\", \"⎿  Stop hook reported a problem\"",
     "Sessions on Claude answer: the request to the model is as it was in 2.1.332-159"
   ]
 }
