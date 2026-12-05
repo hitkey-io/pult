@@ -53,6 +53,7 @@ mod actions {
             SwitchSession,
             UseClaude,
             UseGlm,
+            UseMinimax,
             OpenModels,
             OpenPalette,
             TerminalTab,

@@ -1,4 +1,4 @@
-//! Which models Claude Code talks to: Claude or GLM (Z.ai).
+//! Which models Claude Code talks to: Claude, GLM (Z.ai) or MiniMax.
 //!
 //! GLM serves the Anthropic protocol on its own address, so Claude Code only needs to be told where to go:
 //! the `env` block of `~/.claude/settings.json` (read once when a Claude Code process starts). The
@@ -14,6 +14,10 @@
 //! carries GLM's variables and the shared-checkout setting. Claude Code keeps the flag in the job's `respawnFlags`,
 //! so the session stays on GLM across restarts; switching a project rewrites that flag and restarts its session.
 //! A Mac where the old global switch left GLM in `settings.json` is moved over once (`migrate_global`).
+//!
+//! MiniMax works the same way (0.8.0): its key is in `models.json` → `minimax`, its sessions start with
+//! `minimax-session.json`. The values are the ones MiniMax gives for Claude Code on its M Plan (one address, one model),
+//! so there is neither a plan nor a model to choose.
 
 use std::{
     collections::BTreeMap,
@@ -54,6 +58,21 @@ const MANAGED: [&str; 12] = [
 pub enum Provider {
     Claude,
     Glm,
+    Minimax,
+}
+
+/// Where MiniMax serves the Anthropic protocol (M Plan).
+pub const MINIMAX_URL: &str = "https://api.minimax.io/anthropic";
+/// The model MiniMax gives Claude Code on its M Plan. Claude Code needs `[1m]` for its 1M context window.
+pub const MINIMAX_MODEL: &str = "MiniMax-M4";
+/// Where the MiniMax key is checked: the list of models, asked with the key.
+const MINIMAX_MODELS_URL: &str = "https://api.minimax.io/anthropic/v1/models";
+
+/// MiniMax in `models.json`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Minimax {
+    #[serde(default)]
+    pub key: String,
 }
 
 /// Which Z.ai service the key belongs to: they are separate accounts on separate addresses.
@@ -111,6 +130,8 @@ pub struct Config {
     /// GLM was disconnected in Settings: the `@z_ai/coding-helper` key is not taken again by itself.
     #[serde(default)]
     pub disconnected: bool,
+    #[serde(default)]
+    pub minimax: Minimax,
 }
 
 impl Default for Config {
@@ -123,6 +144,7 @@ impl Default for Config {
             saved: None,
             default_glm: false,
             disconnected: false,
+            minimax: Minimax::default(),
         }
     }
 }
@@ -130,6 +152,15 @@ impl Default for Config {
 impl Config {
     pub fn has_key(&self) -> bool {
         !self.key.trim().is_empty()
+    }
+
+    /// The provider can be used: Claude always, the others once a key is saved.
+    pub fn connected(&self, provider: Provider) -> bool {
+        match provider {
+            Provider::Claude => true,
+            Provider::Glm => self.has_key(),
+            Provider::Minimax => !self.minimax.key.trim().is_empty(),
+        }
     }
 }
 
@@ -183,6 +214,31 @@ pub fn adopt_helper_key(paths: &Paths) -> bool {
     };
     config.plan = plan;
     config.key = key;
+    save(paths, &config).is_ok()
+}
+
+/// If Pult has no MiniMax key yet but MiniMax's own setup (`mmx-cli agent setup`) pointed Claude Code at MiniMax in
+/// `~/.claude/settings.json`, take that key: the user already gave it to the same service on this Mac. The file stays
+/// as it is. `true` — the key was taken.
+pub fn adopt_minimax_key(paths: &Paths) -> bool {
+    let mut config = load(paths);
+    if config.connected(Provider::Minimax) {
+        return false;
+    }
+    let Ok(settings) = read_settings(paths) else {
+        return false;
+    };
+    let Some(env) = env_of(&settings) else {
+        return false;
+    };
+    let text = |name: &str| env.get(name).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+    if !text("ANTHROPIC_BASE_URL").is_some_and(|url| url.contains("minimax")) {
+        return false;
+    }
+    let Some(key) = text("ANTHROPIC_AUTH_TOKEN").or_else(|| text("ANTHROPIC_API_KEY")) else {
+        return false;
+    };
+    config.minimax.key = key.to_string();
     save(paths, &config).is_ok()
 }
 
@@ -249,6 +305,25 @@ fn glm_env(config: &Config) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// What MiniMax gives Claude Code on its M Plan page, plus what GLM gets too: a long timeout and no traffic or
+/// telemetry meant for Anthropic.
+fn minimax_env(config: &Config) -> Vec<(&'static str, String)> {
+    let model = format!("{MINIMAX_MODEL}[1m]");
+    vec![
+        ("ANTHROPIC_AUTH_TOKEN", config.minimax.key.trim().to_string()),
+        ("ANTHROPIC_BASE_URL", MINIMAX_URL.to_string()),
+        ("API_TIMEOUT_MS", "3000000".into()),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()),
+        ("DISABLE_TELEMETRY", "1".into()),
+        ("ANTHROPIC_MODEL", model.clone()),
+        ("ANTHROPIC_DEFAULT_HAIKU_MODEL", model.clone()),
+        ("ANTHROPIC_DEFAULT_SONNET_MODEL", model.clone()),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", model),
+        ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "524288".into()),
+        ("CLAUDE_CODE_EFFORT_LEVEL", "max".into()),
+    ]
+}
+
 /// Point Claude Code at `to`. The settings of GLM (`models.json`) are read here; a missing key is an error.
 pub fn apply(paths: &Paths, to: Provider) -> Result<(), String> {
     let mut config = load(paths);
@@ -280,6 +355,7 @@ pub fn apply(paths: &Paths, to: Provider) -> Result<(), String> {
             }
             write_settings(paths, &settings)
         }
+        Provider::Minimax => Err("the global switch is GLM's only".into()),
         Provider::Claude => {
             for name in MANAGED {
                 match config.saved.as_ref().and_then(|saved| saved.get(name)) {
@@ -314,21 +390,43 @@ pub fn take_default_glm(paths: &Paths) -> bool {
     save(paths, &config).is_ok()
 }
 
-/// Disconnect GLM on this computer: the key is forgotten (and the helper's key not taken again); plan and models stay.
-pub fn disconnect(paths: &Paths) -> Result<(), String> {
+/// Disconnect a provider on this computer: its key is forgotten (for GLM the helper's key is not taken again; plan and
+/// models stay) and its session file goes.
+pub fn disconnect(paths: &Paths, provider: Provider) -> Result<(), String> {
     let mut config = load(paths);
-    config.key.clear();
-    config.disconnected = true;
-    config.default_glm = false;
+    match provider {
+        Provider::Claude => return Ok(()),
+        Provider::Glm => {
+            config.key.clear();
+            config.disconnected = true;
+            config.default_glm = false;
+        }
+        Provider::Minimax => config.minimax.key.clear(),
+    }
     save(paths, &config)?;
-    let _ = fs::remove_file(paths.app.join(GLM_SESSION));
+    if let Some(file) = session_file(provider) {
+        let _ = fs::remove_file(paths.app.join(file));
+    }
     Ok(())
+}
+
+/// The provider whose model this is: `glm-…` — GLM, `MiniMax-…` — MiniMax, anything else — Claude.
+pub fn provider_of_model(model: &str) -> Provider {
+    let model = model.to_ascii_lowercase();
+    if model.starts_with("glm") {
+        Provider::Glm
+    } else if model.starts_with("minimax") {
+        Provider::Minimax
+    } else {
+        Provider::Claude
+    }
 }
 
 pub fn provider_name(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => crate::i18n::t("models.claude"),
         Provider::Glm => crate::i18n::t("models.glm"),
+        Provider::Minimax => crate::i18n::t("models.minimax"),
     }
 }
 
@@ -336,6 +434,7 @@ pub fn provider_key(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => "claude",
         Provider::Glm => "glm",
+        Provider::Minimax => "minimax",
     }
 }
 
@@ -343,25 +442,40 @@ pub fn provider_from_key(key: &str) -> Option<Provider> {
     match key {
         "claude" => Some(Provider::Claude),
         "glm" => Some(Provider::Glm),
+        "minimax" => Some(Provider::Minimax),
         _ => None,
     }
 }
 
 /// The settings file GLM sessions are started with.
 const GLM_SESSION: &str = "glm-session.json";
+/// The settings file MiniMax sessions are started with.
+const MINIMAX_SESSION: &str = "minimax-session.json";
 
-/// Write the GLM session settings: the shared-checkout setting every Pult session has, plus GLM's variables.
-/// Returns its path. A missing key is an error.
-pub fn write_glm_session(paths: &Paths) -> Result<PathBuf, String> {
-    let config = load(paths);
-    if !config.has_key() {
-        return Err("no GLM key".into());
+fn session_file(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Claude => None,
+        Provider::Glm => Some(GLM_SESSION),
+        Provider::Minimax => Some(MINIMAX_SESSION),
     }
+}
+
+/// Write the session settings of `provider`: the shared-checkout setting every Pult session has, plus the
+/// provider's variables. Returns its path. A missing key is an error.
+pub fn write_session(paths: &Paths, provider: Provider) -> Result<PathBuf, String> {
+    let config = load(paths);
+    let Some(file) = session_file(provider) else {
+        return Err("Claude has no session file".into());
+    };
+    if !config.connected(provider) {
+        return Err("no key".into());
+    }
+    let vars = if provider == Provider::Glm { glm_env(&config) } else { minimax_env(&config) };
     let mut settings: Value = serde_json::from_str(crate::sessions::SHARED_CHECKOUT[1]).unwrap_or_else(|_| json!({}));
-    let env: Map<String, Value> = glm_env(&config).into_iter().map(|(name, value)| (name.to_string(), Value::String(value))).collect();
+    let env: Map<String, Value> = vars.into_iter().map(|(name, value)| (name.to_string(), Value::String(value))).collect();
     settings["env"] = Value::Object(env);
     fs::create_dir_all(&paths.app).map_err(|error| error.to_string())?;
-    let path = paths.app.join(GLM_SESSION);
+    let path = paths.app.join(file);
     let text = serde_json::to_string_pretty(&settings).map_err(|error| error.to_string())?;
     write_atomic(&path, &(text + "\n"), 0o600)?;
     Ok(path)
@@ -371,14 +485,18 @@ pub fn write_glm_session(paths: &Paths) -> Result<PathBuf, String> {
 pub fn session_flag(paths: &Paths, provider: Provider) -> Result<String, String> {
     match provider {
         Provider::Claude => Ok(crate::sessions::SHARED_CHECKOUT[1].to_string()),
-        Provider::Glm => write_glm_session(paths).map(|path| path.to_string_lossy().into_owned()),
+        Provider::Glm | Provider::Minimax => write_session(paths, provider).map(|path| path.to_string_lossy().into_owned()),
     }
 }
 
-/// Keep the GLM session file in step with the saved plan, key and models (sessions read it when they start).
-pub fn refresh_glm_session(paths: &Paths) {
-    if paths.app.join(GLM_SESSION).exists() || load(paths).has_key() {
-        let _ = write_glm_session(paths);
+/// Keep the session files in step with the saved keys and models (sessions read them when they start).
+pub fn refresh_sessions(paths: &Paths) {
+    let config = load(paths);
+    for provider in [Provider::Glm, Provider::Minimax] {
+        let file = session_file(provider).expect("not Claude");
+        if paths.app.join(file).exists() || config.connected(provider) {
+            let _ = write_session(paths, provider);
+        }
     }
 }
 
@@ -388,7 +506,7 @@ pub fn migrate_global(paths: &Paths) -> bool {
     if current(paths) != Provider::Glm || !load(paths).has_key() {
         return false;
     }
-    if write_glm_session(paths).is_err() {
+    if write_session(paths, Provider::Glm).is_err() {
         return false;
     }
     if apply(paths, Provider::Claude).is_err() {
@@ -403,7 +521,7 @@ pub fn migrate_global(paths: &Paths) -> bool {
 /// Names that matter in the shell environment.
 pub const SHELL_NAMES: [&str; 3] = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
-/// `model` in the Claude Code settings: a full Claude name doesn't work through GLM.
+/// `model` in the Claude Code settings: a full Claude name doesn't work through GLM or MiniMax.
 pub fn pinned_claude_model(paths: &Paths) -> Option<String> {
     let settings = read_settings(paths).ok()?;
     let model = settings.get("model")?.as_str()?;
@@ -418,15 +536,25 @@ pub enum KeyCheck {
     Offline,
 }
 
-/// Whether Z.ai accepts the key: the list of models is requested with it. Blocking — run it in the background.
-pub fn check_key(plan: Plan, key: &str) -> KeyCheck {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+fn check_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
         .http_status_as_error(false)
         .user_agent(concat!("pult/", env!("CARGO_PKG_VERSION")))
         .build()
-        .into();
-    classify(agent.get(plan.models_url()).header("Authorization", format!("Bearer {}", key.trim())).call().map(|response| response.status().as_u16()))
+        .into()
+}
+
+/// Whether Z.ai accepts the key: the list of models is requested with it. Blocking — run it in the background.
+pub fn check_key(plan: Plan, key: &str) -> KeyCheck {
+    classify(check_agent().get(plan.models_url()).header("Authorization", format!("Bearer {}", key.trim())).call().map(|response| response.status().as_u16()))
+}
+
+/// Whether MiniMax accepts the key: its Anthropic list of models is requested with it (a wrong key gets 401).
+/// Blocking — run it in the background.
+pub fn check_minimax_key(key: &str) -> KeyCheck {
+    let request = check_agent().get(MINIMAX_MODELS_URL).header("X-Api-Key", key.trim()).header("anthropic-version", "2023-06-01");
+    classify(request.call().map(|response| response.status().as_u16()))
 }
 
 fn classify<E>(status: Result<u16, E>) -> KeyCheck {
@@ -476,6 +604,74 @@ mod tests {
         assert_eq!(mode, 0o600, "the file holds the key");
         // Claude Code's own settings stay untouched.
         assert!(!settings_path(&paths).exists());
+    }
+
+    #[test]
+    fn a_minimax_project_gets_the_m_plan_settings() {
+        let paths = scratch("minimax");
+        assert!(session_flag(&paths, Provider::Minimax).is_err(), "no key — no MiniMax");
+        let mut config = with_key(&paths);
+        assert!(session_flag(&paths, Provider::Minimax).is_err(), "the GLM key is not MiniMax's");
+        config.minimax.key = " mm-test ".into();
+        save(&paths, &config).unwrap();
+        let flag = session_flag(&paths, Provider::Minimax).unwrap();
+        assert!(flag.ends_with(MINIMAX_SESSION));
+        let file: Value = serde_json::from_str(&fs::read_to_string(&flag).unwrap()).unwrap();
+        let env = &file["env"];
+        assert_eq!(file["worktree"]["bgIsolation"], "none");
+        assert_eq!(env["ANTHROPIC_BASE_URL"], "https://api.minimax.io/anthropic");
+        assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], "mm-test");
+        for name in ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL"] {
+            assert_eq!(env[name], "MiniMax-M4[1m]", "{name}");
+        }
+        assert_eq!(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "524288");
+        assert_eq!(env["CLAUDE_CODE_EFFORT_LEVEL"], "max");
+        assert!(env.get("ANTHROPIC_API_KEY").is_none());
+        let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&flag).unwrap().permissions()) & 0o777;
+        assert_eq!(mode, 0o600);
+        // The GLM file is the GLM key's; refreshing rewrites both, disconnecting MiniMax removes only its own.
+        refresh_sessions(&paths);
+        assert!(paths.app.join(GLM_SESSION).exists());
+        disconnect(&paths, Provider::Minimax).unwrap();
+        assert!(!paths.app.join(MINIMAX_SESSION).exists());
+        assert!(paths.app.join(GLM_SESSION).exists());
+        let after = load(&paths);
+        assert!(!after.connected(Provider::Minimax));
+        assert!(after.connected(Provider::Glm), "GLM stays");
+        assert!(!after.disconnected, "the helper flag is GLM's");
+    }
+
+    #[test]
+    fn the_key_minimaxs_setup_wrote_is_adopted_once() {
+        let paths = scratch("mmadopt");
+        assert!(!adopt_minimax_key(&paths), "no settings file");
+        fs::write(settings_path(&paths), json!({"env": {"ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic", "ANTHROPIC_AUTH_TOKEN": "zai"}}).to_string()).unwrap();
+        assert!(!adopt_minimax_key(&paths), "not MiniMax's");
+        let file = json!({"env": {"ANTHROPIC_BASE_URL": "https://api.minimax.io/anthropic", "ANTHROPIC_AUTH_TOKEN": "mm-key"}});
+        fs::write(settings_path(&paths), file.to_string()).unwrap();
+        assert!(adopt_minimax_key(&paths));
+        assert_eq!(load(&paths).minimax.key, "mm-key");
+        assert!(!adopt_minimax_key(&paths), "once");
+        assert_eq!(settings(&paths), file, "the file is left alone");
+    }
+
+    #[test]
+    fn a_model_name_says_whose_it_is() {
+        assert_eq!(provider_of_model("glm-5.4[1m]"), Provider::Glm);
+        assert_eq!(provider_of_model("MiniMax-M4[1m]"), Provider::Minimax);
+        assert_eq!(provider_of_model("claude-opus-5-5"), Provider::Claude);
+        assert_eq!(provider_of_model("opus"), Provider::Claude);
+        assert_eq!(provider_from_key(provider_key(Provider::Minimax)), Some(Provider::Minimax));
+    }
+
+    #[test]
+    fn an_old_models_file_reads_without_minimax() {
+        let paths = scratch("oldfile");
+        fs::create_dir_all(&paths.app).unwrap();
+        fs::write(config_path(&paths), r#"{"plan":"global","key":"sk-old","main":"glm-5.4","small":"glm-5.4"}"#).unwrap();
+        let config = load(&paths);
+        assert_eq!(config.key, "sk-old");
+        assert!(!config.connected(Provider::Minimax));
     }
 
     #[test]

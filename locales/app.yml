@@ -1700,6 +1700,9 @@ models:
   glm:
     en: "GLM"
     ru: "GLM"
+  minimax:
+    en: "MiniMax"
+    ru: "MiniMax"
   plan_title:
     en: "GLM plan"
     ru: "Тариф GLM"
@@ -1752,17 +1755,20 @@ models:
     en: "Your shell sets ANTHROPIC_BASE_URL or ANTHROPIC_API_KEY, which can override the choice. Remove them from ~/.zshrc."
     ru: "В оболочке заданы ANTHROPIC_BASE_URL или ANTHROPIC_API_KEY — они могут перебить выбор. Уберите их из ~/.zshrc."
   warn_model:
-    en: "Claude Code settings pin the model “%{model}”, which GLM doesn’t know. Change it to sonnet, opus or haiku."
-    ru: "В настройках Claude Code закреплена модель «%{model}», GLM её не знает. Замените её на sonnet, opus или haiku."
+    en: "Claude Code settings pin the model “%{model}”, which GLM and MiniMax don’t know. Change it to sonnet, opus or haiku."
+    ru: "В настройках Claude Code закреплена модель «%{model}», GLM и MiniMax её не знают. Замените её на sonnet, opus или haiku."
   need_key:
-    en: "Enter a GLM key to switch to it."
-    ru: "Введите ключ GLM, чтобы перейти на него."
+    en: "Enter a %{name} key to switch to it."
+    ru: "Введите ключ %{name}, чтобы перейти на него."
   write_failed:
     en: "Couldn’t write the Claude Code settings: %{reason}"
     ru: "Не удалось записать настройки Claude Code: %{reason}"
   cmd_to_glm:
     en: "This project: switch to GLM"
     ru: "Этот проект — на GLM"
+  cmd_to_minimax:
+    en: "This project: switch to MiniMax"
+    ru: "Этот проект — на MiniMax"
   cmd_to_claude:
     en: "This project: switch to Claude"
     ru: "Этот проект — на Claude"
@@ -1809,8 +1815,8 @@ models:
     ru: Отключить GLM…
     en: Disconnect GLM…
   disconnect_title:
-    ru: Отключить GLM?
-    en: Disconnect GLM?
+    ru: "Отключить %{name}?"
+    en: "Disconnect %{name}?"
   disconnect_body:
     ru: Ключ будет удалён с этого компьютера.
     en: The key will be removed from this computer.
@@ -1821,17 +1827,44 @@ models:
     ru: Отключить
     en: Disconnect
   disconnected:
-    ru: GLM отключён
-    en: GLM disconnected
+    ru: "%{name} отключён"
+    en: "%{name} disconnected"
   disconnected_moved:
-    ru: "GLM отключён: %{names} теперь на Claude"
-    en: "GLM disconnected: %{names} are on Claude now"
+    ru: "%{name} отключён: %{names} теперь на Claude"
+    en: "%{name} disconnected: %{names} are on Claude now"
   row:
     ru: Модели
     en: Models
   row_connect:
-    ru: Подключить GLM…
-    en: Connect GLM…
+    ru: Подключить модели…
+    en: Connect models…
+  mm_group:
+    ru: MiniMax
+    en: MiniMax
+  mm_off_hint:
+    ru: Модели MiniMax для отдельных проектов. Нужен API-ключ M Plan с minimax.io.
+    en: MiniMax models for the projects you choose. Needs an M Plan API key from minimax.io.
+  mm_connect:
+    ru: Подключить MiniMax…
+    en: Connect MiniMax…
+  mm_disconnect:
+    ru: Отключить MiniMax…
+    en: Disconnect MiniMax…
+  mm_key_placeholder:
+    ru: Ключ M Plan из кабинета MiniMax
+    en: M Plan key from your MiniMax account
+  mm_key_empty:
+    ru: Вставьте ключ M Plan из кабинета MiniMax
+    en: Paste the M Plan key from your MiniMax account
+  mm_key_offline:
+    ru: Нет связи с MiniMax — ключ сохранён
+    en: Can’t reach MiniMax — key saved
+  mm_model_title:
+    ru: Модель
+    en: Model
+  mm_model_hint:
+    ru: Для Sonnet, Opus и Haiku · контекст 1M
+    en: For Sonnet, Opus and Haiku · 1M context
   row_paused:
     ru: Сессия на паузе — модели сменятся при «Продолжить»
     en: The session is paused — the models change when it continues

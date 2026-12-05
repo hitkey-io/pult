@@ -285,14 +285,15 @@ pub fn launch_args(start: Start, session_id: &str, name: &str, settings: &str, m
 
 /// The model a resumed session has to be told explicitly. On `--resume` Claude Code goes back to the model of the
 /// conversation's last answer (`requestedModel`) — after the project moved from GLM to Claude that is a GLM model,
-/// which Anthropic doesn't serve (and the other way round). Then: Claude — the model chosen in Claude Code's
-/// settings (`opus` without one); GLM — `opus`, which the GLM settings turn into a GLM model.
+/// which Anthropic doesn't serve (and the same between any two providers). Then: Claude — the model chosen in Claude
+/// Code's settings (`opus` without one); GLM and MiniMax — `opus`, which their settings turn into their own model.
 pub fn model_override(last: Option<&str>, provider: crate::models::Provider, chosen: Option<&str>) -> Option<String> {
-    let last_glm = last?.to_ascii_lowercase().starts_with("glm");
+    if crate::models::provider_of_model(last?) == provider {
+        return None;
+    }
     match provider {
-        crate::models::Provider::Claude if last_glm => Some(chosen.filter(|model| !model.is_empty()).unwrap_or("opus").to_string()),
-        crate::models::Provider::Glm if !last_glm => Some("opus".to_string()),
-        _ => None,
+        crate::models::Provider::Claude => Some(chosen.filter(|model| !model.is_empty()).unwrap_or("opus").to_string()),
+        crate::models::Provider::Glm | crate::models::Provider::Minimax => Some("opus".to_string()),
     }
 }
 
@@ -1116,6 +1117,10 @@ mod activity_tests {
         assert_eq!(model_override(Some("claude-opus-5-5"), Provider::Glm, Some("claude-opus-5-5")).as_deref(), Some("opus"));
         assert_eq!(model_override(Some("claude-opus-5-5"), Provider::Claude, None), None);
         assert_eq!(model_override(None, Provider::Claude, None), None, "nothing answered yet");
+        assert_eq!(model_override(last.as_deref(), Provider::Minimax, None).as_deref(), Some("opus"), "GLM's answer, MiniMax project");
+        assert_eq!(model_override(Some("MiniMax-M4[1m]"), Provider::Minimax, None), None, "already MiniMax's");
+        assert_eq!(model_override(Some("MiniMax-M4[1m]"), Provider::Claude, None).as_deref(), Some("opus"));
+        assert_eq!(model_override(Some("MiniMax-M4[1m]"), Provider::Glm, None).as_deref(), Some("opus"));
         assert!(launch_args(Start::Resume, "x", "y", "{}", Some("opus")).ends_with(&["--model".to_string(), "opus".to_string()]));
 
         let settings = dir.join("settings.json");

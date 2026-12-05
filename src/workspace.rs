@@ -34,7 +34,7 @@ use gpui_kit::{
 
 use crate::actions::{
     AddFolders, AllSessions, SortSessions, ClearTerminal, CloneSubproject, CopyPath, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
-    RemoveProject, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseGlm, ZoomIn,
+    RemoveProject, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseGlm, UseMinimax, ZoomIn,
     ZoomOut, ZoomReset,
 };
 use gpui_kit::assets::IconName as AssetIcon;
@@ -135,6 +135,8 @@ pub struct Workspace {
 
     /// GLM is connected (a key is saved): a project can be moved to it. Cached, the session panel draws it every frame.
     glm_key: bool,
+    /// The same for MiniMax.
+    minimax_key: bool,
 
     /// The running `claude` processes, Pult's and others', from the live registry (`sessions::agents_from_live`).
     agents: Vec<Agent>,
@@ -290,6 +292,7 @@ impl Workspace {
             releasing: HashMap::new(),
             pulled_for_move: None,
             glm_key: false,
+            minimax_key: false,
             agents: Vec::new(),
             agents_loaded: false,
             polling: false,
@@ -433,6 +436,8 @@ impl Workspace {
         .detach();
         // The key the `@z_ai/coding-helper` utility saved is taken once, at launch: the GLM choice works at once.
         crate::models::adopt_helper_key(&crate::sync::Paths::real());
+        // The same for a MiniMax key that MiniMax's own setup wrote into Claude Code's settings.
+        crate::models::adopt_minimax_key(&crate::sync::Paths::real());
         // Before 0.2.0 GLM was switched on for everything in `~/.claude/settings.json`: now it is per project.
         crate::models::migrate_global(&crate::sync::Paths::real());
         // Since 0.3.1 a project without a choice of its own is on Claude: the ones that followed "GLM by default" keep GLM.
@@ -1128,10 +1133,20 @@ impl Workspace {
         .detach();
     }
 
-    /// Reread who Claude Code talks to and what is saved for GLM (a few small files).
+    /// Reread which providers have a key (a small file).
     pub(crate) fn refresh_models(&mut self) {
-        let paths = crate::sync::Paths::real();
-        self.glm_key = crate::models::load(&paths).has_key();
+        let config = crate::models::load(&crate::sync::Paths::real());
+        self.glm_key = config.connected(crate::models::Provider::Glm);
+        self.minimax_key = config.connected(crate::models::Provider::Minimax);
+    }
+
+    /// The provider can be chosen for a project on this computer.
+    pub(crate) fn connected(&self, provider: crate::models::Provider) -> bool {
+        match provider {
+            crate::models::Provider::Claude => true,
+            crate::models::Provider::Glm => self.glm_key,
+            crate::models::Provider::Minimax => self.minimax_key,
+        }
     }
 
     /// The models a project's sessions use: its own choice, else Claude.
@@ -1139,11 +1154,13 @@ impl Workspace {
         project.provider().and_then(crate::models::provider_from_key).unwrap_or(crate::models::Provider::Claude)
     }
 
-    /// The `--settings` value a session of this project is started with. Without a GLM key a GLM project can't
-    /// start: the error says where to add it.
+    /// The `--settings` value a session of this project is started with. Without a key a GLM or MiniMax project
+    /// can't start: the error says where to add it.
     fn models_flag(&self, project: &Project) -> Result<String, String> {
         let paths = crate::sync::Paths::real();
-        let flag = crate::models::session_flag(&paths, self.provider_of(project)).map_err(|_| t("models.need_key").to_string())?;
+        let provider = self.provider_of(project);
+        let flag = crate::models::session_flag(&paths, provider)
+            .map_err(|_| tr!("models.need_key", name = crate::models::provider_name(provider)))?;
         // Every session has the hooks of documentation mode: they check the repositories under it that it changes.
         let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
         let pin = crate::docmode::needs_pin(&paths.app, project.path());
@@ -1156,6 +1173,10 @@ impl Workspace {
 
     fn use_glm(&mut self, _: &UseGlm, window: &mut Window, cx: &mut Context<Self>) {
         self.use_provider(crate::models::Provider::Glm, window, cx);
+    }
+
+    fn use_minimax(&mut self, _: &UseMinimax, window: &mut Window, cx: &mut Context<Self>) {
+        self.use_provider(crate::models::Provider::Minimax, window, cx);
     }
 
     fn open_models(&mut self, _: &OpenModels, _: &mut Window, cx: &mut Context<Self>) {
@@ -1173,20 +1194,20 @@ impl Workspace {
     /// Move one project to `to`: its choice is saved (and shared), and its session comes back on the new models —
     /// a running one at once (a turn in progress asks first), a stopped one when it is continued.
     fn switch_project_provider(&mut self, id: &str, to: crate::models::Provider, confirmed: bool, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::models::Provider;
         let Some(project) = self.project(id).cloned() else {
             return;
         };
         if self.provider_of(&project) == to {
             return;
         }
-        if to == Provider::Glm && !self.glm_key {
+        let need_key = tr!("models.need_key", name = crate::models::provider_name(to));
+        if !self.connected(to) {
             self.open_settings_at(Some(crate::settings::MODELS_PAGE), cx);
-            window.push_notification(t("models.need_key"), cx);
+            window.push_notification(need_key, cx);
             return;
         }
         if crate::models::session_flag(&crate::sync::Paths::real(), to).is_err() {
-            window.push_notification(t("models.need_key"), cx);
+            window.push_notification(need_key, cx);
             return;
         }
         let running = self.runs_here(id) && !self.is_paused(&project);
@@ -1232,13 +1253,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Settings → Models → "Disconnect GLM…": every project on GLM goes back to Claude (running sessions restart on
-    /// it), then the key is forgotten. The names of the projects that moved.
-    pub(crate) fn disconnect_glm(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    /// Settings → Models → "Disconnect GLM…" / "Disconnect MiniMax…": every project on it goes back to Claude (running
+    /// sessions restart on it), then the key is forgotten.
+    pub(crate) fn disconnect_provider(&mut self, provider: crate::models::Provider, cx: &mut Context<Self>) -> Result<(), String> {
         let moved: Vec<(String, String)> = self
             .projects
             .iter()
-            .filter(|project| self.provider_of(project) == crate::models::Provider::Glm)
+            .filter(|project| self.provider_of(project) == provider)
             .map(|project| (project.id().to_string(), project.title()))
             .collect();
         for (id, _) in &moved {
@@ -1250,23 +1271,28 @@ impl Workspace {
                 self.relaunch(id, cx).detach();
             }
         }
-        crate::models::disconnect(&crate::sync::Paths::real())?;
+        crate::models::disconnect(&crate::sync::Paths::real(), provider)?;
         self.refresh_models();
+        let name = crate::models::provider_name(provider);
         let notice = if moved.is_empty() {
-            t("models.disconnected").to_string()
+            tr!("models.disconnected", name = name)
         } else {
-            tr!("models.disconnected_moved", names = moved.iter().map(|(_, name)| format!("«{name}»")).collect::<Vec<_>>().join(", "))
+            tr!(
+                "models.disconnected_moved",
+                name = name,
+                names = moved.iter().map(|(_, name)| format!("«{name}»")).collect::<Vec<_>>().join(", ")
+            )
         };
         self.notices.push(notice.into());
         cx.notify();
         Ok(())
     }
 
-    /// The projects on GLM (Settings → Models lists them).
-    pub(crate) fn glm_projects(&self) -> Vec<String> {
+    /// The projects on `provider` (Settings → Models names them when it is disconnected).
+    pub(crate) fn projects_on(&self, provider: crate::models::Provider) -> Vec<String> {
         self.projects
             .iter()
-            .filter(|project| self.provider_of(project) == crate::models::Provider::Glm)
+            .filter(|project| self.provider_of(project) == provider)
             .map(Project::title)
             .collect()
     }
@@ -3808,7 +3834,7 @@ impl Workspace {
         let can_clone = self.can_clone(project);
         let can_split = !is_sub && !missing && project.session().is_some();
         let provider = self.provider_of(project);
-        let glm = provider == crate::models::Provider::Glm;
+        let other = provider != crate::models::Provider::Claude;
         let has_state = missing || remote || asking || activity.is_some_and(|activity| activity != Activity::Ready);
         // A turn cut off when Pult stopped, being continued: said in the row until the turn starts.
         let cut_off = self.continue_turn.contains_key(project.id());
@@ -3816,11 +3842,11 @@ impl Workspace {
             .accessibility_label(format!("{}, {tip}", project.name()))
             .label_style(label_style)
             .active(on)
-            .when(has_state || glm || cut_off, |item| {
+            .when(has_state || other || cut_off, |item| {
                 let id = id.clone();
                 item.suffix(move |_, _| -> AnyElement {
-                    // A project on GLM says so in its row: which models answer is part of what the row is.
-                    let mark = glm.then(|| div().text_xs().text_color(muted).child(t("models.glm")));
+                    // A project on GLM or MiniMax says so in its row: which models answer is part of what the row is.
+                    let mark = other.then(|| div().text_xs().text_color(muted).child(crate::models::provider_name(provider)));
                     let note = cut_off.then(|| div().text_xs().text_color(muted).child(t("workspace.turn_cut_off")));
                     let icon = if !has_state {
                         div().into_any_element()
@@ -4704,31 +4730,30 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The "Models" row of the session panel: the project's choice, Claude or GLM. A running session restarts on the
-    /// other one; a paused one (or one on another computer) gets it when it starts here.
+    /// The "Models" row of the session panel: the project's choice, Claude, GLM or MiniMax. A running session restarts on
+    /// the new one; a paused one (or one on another computer) gets it when it starts here.
     fn render_models_row(&self, project: &Project, paused: bool, remote: bool, starting: bool, cx: &mut Context<Self>) -> AnyElement {
         use crate::models::Provider;
         let muted = cx.theme().muted_foreground;
         let provider = self.provider_of(project);
-        let glm_key = self.glm_key;
         let workspace = cx.entity().downgrade();
         let id = project.id().to_string();
-        let group = ButtonGroup::new("session-models")
-            .outline()
-            .xsmall()
-            .disabled(starting)
-            .child(Button::new("session-models-claude").label(t("models.claude")).selected(provider == Provider::Claude))
-            .child(
-                Button::new("session-models-glm")
-                    .label(t("models.glm"))
-                    .selected(provider == Provider::Glm)
-                    .disabled(!glm_key && provider != Provider::Glm),
-            )
-            .on_click(move |selected: &Vec<usize>, window, cx| {
-                let to = if selected.contains(&1) { Provider::Glm } else { Provider::Claude };
-                let id = id.clone();
-                let _ = workspace.update(cx, |this, cx| this.switch_project_provider(&id, to, false, window, cx));
-            });
+        const ALL: [Provider; 3] = [Provider::Claude, Provider::Glm, Provider::Minimax];
+        // A handler on each button, not on the group: the group's handler runs on mouse clicks only.
+        let mut group = ButtonGroup::new("session-models").outline().xsmall().disabled(starting);
+        for each in ALL {
+            let (workspace, id) = (workspace.clone(), id.clone());
+            group = group.child(
+                Button::new(SharedString::from(format!("session-models-{}", crate::models::provider_key(each))))
+                    .label(crate::models::provider_name(each))
+                    .selected(provider == each)
+                    .disabled(starting || (!self.connected(each) && provider != each))
+                    .on_click(move |_, window, cx| {
+                        let _ = workspace.update(cx, |this, cx| this.switch_project_provider(&id, each, false, window, cx));
+                    }),
+            );
+        }
+        let missing = ALL.iter().any(|each| !self.connected(*each) && provider != *each);
         let note: Option<SharedString> = if starting {
             Some(t("models.row_restarting").into())
         } else if remote {
@@ -4748,7 +4773,7 @@ impl Workspace {
                     .when(starting, |this| this.child(Spinner::new().xsmall().color(muted))),
             )
             .when_some(note, |this, note| this.child(div().text_xs().text_color(muted).child(note)))
-            .when(!glm_key && provider != Provider::Glm, |this| {
+            .when(missing, |this| {
                 this.child(
                     Button::new("session-models-connect")
                         .ghost()
@@ -5563,6 +5588,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::clone_current))
             .on_action(cx.listener(Self::use_claude))
             .on_action(cx.listener(Self::use_glm))
+            .on_action(cx.listener(Self::use_minimax))
             .on_action(cx.listener(Self::open_models))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

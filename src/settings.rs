@@ -77,6 +77,10 @@ struct ModelsUi {
     check: Check,
     /// "Connect GLM…" was pressed: the plan and key fields are shown though no key is saved yet.
     connecting: bool,
+    /// MiniMax's key field, its check and its "Connect MiniMax…", the same as GLM's.
+    mm_key: Entity<InputState>,
+    mm_check: Check,
+    mm_connecting: bool,
     /// The login shell sets its own `ANTHROPIC_*` variables (found once, in the background).
     shell_env: bool,
 }
@@ -848,14 +852,14 @@ impl SettingsView {
     }
 }
 
-/// Change the saved GLM settings. The GLM session file follows (sessions of GLM projects read it when they start;
-/// running ones pick it up at their next restart).
+/// Change the saved model settings. The session files follow (sessions of GLM and MiniMax projects read them when
+/// they start; running ones pick them up at their next restart).
 fn edit_config(workspace: &WeakEntity<Workspace>, cx: &mut App, change: impl FnOnce(&mut models::Config)) {
     let paths = crate::sync::Paths::real();
     let mut config = models::load(&paths);
     change(&mut config);
     if models::save(&paths, &config).is_ok() {
-        models::refresh_glm_session(&paths);
+        models::refresh_sessions(&paths);
     }
     let _ = workspace.update(cx, |workspace, cx| {
         workspace.refresh_models();
@@ -1445,7 +1449,12 @@ impl SettingsView {
         let config = models::load(&paths);
         let connected = config.has_key();
         let connecting = self.models.connecting && !connected;
-        let glm_projects = workspace.upgrade().map(|workspace| workspace.read(cx).glm_projects()).unwrap_or_default();
+        let glm_projects =
+            workspace.upgrade().map(|workspace| workspace.read(cx).projects_on(models::Provider::Glm)).unwrap_or_default();
+        let mm_projects =
+            workspace.upgrade().map(|workspace| workspace.read(cx).projects_on(models::Provider::Minimax)).unwrap_or_default();
+        let mm_connected = config.connected(models::Provider::Minimax);
+        let mm_connecting = self.models.mm_connecting && !mm_connected;
 
         // Claude: always there, nothing to choose.
         let claude_item = SettingItem::render(|_, _, cx| {
@@ -1486,42 +1495,13 @@ impl SettingsView {
         )
         .description(t("models.plan_hint"));
 
-        let key = self.models.key.clone();
-        let check = self.models.check;
-        let has_key = !key.read(cx).value().trim().is_empty();
-        let key_item = SettingItem::render(move |_, _, cx| {
-            let muted = cx.theme().muted_foreground;
-            let line: SharedString = match check {
-                Check::Checking => t("models.key_checking").into(),
-                Check::Ok => t("models.key_ok").into(),
-                Check::Rejected => t("models.key_rejected").into(),
-                Check::Offline => t("models.key_offline").into(),
-                Check::Idle if has_key => t("models.key_saved").into(),
-                Check::Idle => t("models.key_empty").into(),
-            };
-            h_flex()
-                .w_full()
-                .justify_between()
-                .gap_3()
-                .child(
-                    v_flex().flex_1().min_w_0().child(Label::new(t("models.key_title")).text_sm()).child(
-                        h_flex()
-                            .items_start()
-                            .gap_1p5()
-                            .text_sm()
-                            .text_color(muted)
-                            .when(check == Check::Checking, |row| row.child(div().mt_0p5().child(Spinner::new().small())))
-                            .when(check == Check::Ok, |row| {
-                                row.child(Icon::new(AssetIcon::Check).small().mt_0p5().text_color(cx.theme().success))
-                            })
-                            .when(matches!(check, Check::Rejected | Check::Offline), |row| {
-                                row.child(Icon::new(AssetIcon::TriangleAlert).small().mt_0p5().text_color(cx.theme().warning))
-                            })
-                            .child(div().flex_1().min_w_0().child(line)),
-                    ),
-                )
-                .child(div().w(px(200.)).flex_shrink_0().child(Input::new(&key)))
-        });
+        let key_item = key_row(
+            self.models.key.clone(),
+            self.models.check,
+            cx,
+            t("models.key_empty"),
+            t("models.key_offline"),
+        );
 
         let (main_write, small_write) = (workspace.clone(), workspace.clone());
         let (main_value, small_value) = (config.main.clone(), config.small.clone());
@@ -1548,44 +1528,7 @@ impl SettingsView {
         let claude = SettingGroup::new().item(group_heading(t("models.claude_group"))).item(claude_item);
         let mut glm = SettingGroup::new().item(group_heading(t("models.glm_group")));
         if connected {
-            let disconnect = {
-                let (view, workspace, names) = (view.clone(), workspace.clone(), glm_projects.clone());
-                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
-                    let body: SharedString = if names.is_empty() {
-                        t("models.disconnect_body").into()
-                    } else {
-                        tr!(
-                            "models.disconnect_body_moved",
-                            names = names.iter().map(|name| format!("«{name}»")).collect::<Vec<_>>().join(", ")
-                        )
-                        .into()
-                    };
-                    let (view, workspace) = (view.clone(), workspace.clone());
-                    window.open_alert_dialog(cx, move |alert, _, _| {
-                        let (view, workspace) = (view.clone(), workspace.clone());
-                        alert
-                            .title(t("models.disconnect_title"))
-                            .description(body.clone())
-                            .show_cancel(true)
-                            .cancel_text(t("common.cancel"))
-                            .ok_text(t("models.disconnect_ok"))
-                            .ok_variant(ButtonVariant::Danger)
-                            .on_ok(move |_, window, cx| {
-                                let failed = workspace.update(cx, |workspace, cx| workspace.disconnect_glm(cx)).ok().and_then(Result::err);
-                                let _ = view.update(cx, |this, cx| {
-                                    this.models.key.update(cx, |key, cx| key.set_value("", window, cx));
-                                    this.models.check = Check::Idle;
-                                    this.models.connecting = false;
-                                    cx.notify();
-                                });
-                                if let Some(reason) = failed {
-                                    window.push_notification(tr!("models.write_failed", reason = reason), cx);
-                                }
-                                true
-                            })
-                    });
-                }
-            };
+            let disconnect = disconnect_handler(view.clone(), workspace.clone(), models::Provider::Glm, glm_projects.clone());
             glm = glm
                 .item(plan_item)
                 .item(key_item)
@@ -1596,13 +1539,6 @@ impl SettingsView {
                         Button::new("models-disconnect").outline().danger().label(t("models.disconnect")).on_click(disconnect.clone()),
                     )
                 }));
-            if self.models.shell_env {
-                glm = glm.item(SettingItem::render(|_, _, _| Alert::warning("models-shell", t("models.warn_shell")).into_any_element()));
-            }
-            if let Some(model) = models::pinned_claude_model(&paths) {
-                let text: SharedString = tr!("models.warn_model", model = model).into();
-                glm = glm.item(SettingItem::render(move |_, _, _| Alert::warning("models-pinned", text.clone()).into_any_element()));
-            }
         } else if connecting {
             let cancel = {
                 let view = view.clone();
@@ -1653,7 +1589,151 @@ impl SettingsView {
                     )
             }));
         }
-        SettingPage::new(t("models.page")).icon(Icon::new(AssetIcon::Bot)).group(claude).group(glm)
+        // MiniMax: the same three states as GLM; no plan and no model to choose (one address, one model).
+        let mut minimax = SettingGroup::new().item(group_heading(t("models.mm_group")));
+        let mm_key_item = key_row(
+            self.models.mm_key.clone(),
+            self.models.mm_check,
+            cx,
+            t("models.mm_key_empty"),
+            t("models.mm_key_offline"),
+        );
+        if mm_connected {
+            let disconnect = disconnect_handler(view.clone(), workspace.clone(), models::Provider::Minimax, mm_projects);
+            minimax = minimax
+                .item(mm_key_item)
+                .item(SettingItem::render(|_, _, cx| {
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Label::new(t("models.mm_model_title")).text_sm())
+                                .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("models.mm_model_hint"))),
+                        )
+                        .child(div().flex_shrink_0().text_sm().child(models::MINIMAX_MODEL))
+                }))
+                .item(SettingItem::render(move |_, _, _| {
+                    h_flex().w_full().justify_end().child(
+                        Button::new("models-mm-disconnect")
+                            .outline()
+                            .danger()
+                            .label(t("models.mm_disconnect"))
+                            .on_click(disconnect.clone()),
+                    )
+                }));
+        } else if mm_connecting {
+            let cancel = {
+                let view = view.clone();
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.models.mm_key.update(cx, |key, cx| key.set_value("", window, cx));
+                        this.models.mm_check = Check::Idle;
+                        this.models.mm_connecting = false;
+                        cx.notify();
+                    });
+                }
+            };
+            minimax = minimax.item(mm_key_item).item(SettingItem::render(move |_, _, _| {
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .child(Button::new("models-mm-connect-cancel").outline().label(t("common.cancel")).on_click(cancel.clone()))
+            }));
+        } else {
+            let connect = {
+                let view = view.clone();
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.models.mm_connecting = true;
+                        this.models.mm_key.update(cx, |key, cx| key.focus(window, cx));
+                        cx.notify();
+                    });
+                }
+            };
+            minimax = minimax.item(SettingItem::render(move |_, _, cx| {
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Label::new(t("models.glm_off_title")).text_sm())
+                            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("models.mm_off_hint"))),
+                    )
+                    .child(
+                        Button::new("models-mm-connect")
+                            .primary()
+                            .flex_shrink_0()
+                            .label(t("models.mm_connect"))
+                            .on_click(connect.clone()),
+                    )
+            }));
+        }
+
+        let mut page = SettingPage::new(t("models.page")).icon(Icon::new(AssetIcon::Bot)).group(claude).group(glm).group(minimax);
+        // Warnings concern every provider that isn't Claude: once, under all of them.
+        if connected || mm_connected {
+            let mut warnings = Vec::new();
+            if self.models.shell_env {
+                warnings.push(SettingItem::render(|_, _, _| Alert::warning("models-shell", t("models.warn_shell")).into_any_element()));
+            }
+            if let Some(model) = models::pinned_claude_model(&paths) {
+                let text: SharedString = tr!("models.warn_model", model = model).into();
+                warnings.push(SettingItem::render(move |_, _, _| Alert::warning("models-pinned", text.clone()).into_any_element()));
+            }
+            if !warnings.is_empty() {
+                page = page.group(warnings.into_iter().fold(SettingGroup::new(), |group, item| group.item(item)));
+            }
+        }
+        page
+    }
+
+    /// MiniMax's key field was committed (Enter, leaving the field): save the key and check it.
+    fn minimax_key_commit(&mut self, force: bool, cx: &mut Context<Self>) {
+        let value = self.models.mm_key.read(cx).value().trim().to_string();
+        let paths = crate::sync::Paths::real();
+        let config = models::load(&paths);
+        if value != config.minimax.key {
+            let key = value.clone();
+            edit_config(&self.workspace, cx, move |config| config.minimax.key = key);
+        } else if !force && matches!(self.models.mm_check, Check::Ok | Check::Checking) {
+            return;
+        }
+        if value.is_empty() {
+            self.models.mm_check = Check::Idle;
+            cx.notify();
+            return;
+        }
+        self.models.mm_check = Check::Checking;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let key = value.clone();
+            let result = cx.background_spawn(async move { models::check_minimax_key(&key) }).await;
+            let _ = this.update(cx, |this, cx| {
+                // The key changed while it was being checked: the answer is about another one.
+                if this.models.mm_key.read(cx).value().trim() != value {
+                    return;
+                }
+                this.models.mm_check = match result {
+                    models::KeyCheck::Valid => Check::Ok,
+                    models::KeyCheck::Rejected => Check::Rejected,
+                    models::KeyCheck::Offline => Check::Offline,
+                };
+                // A key that doesn't fit isn't MiniMax connected: it stays in the field, not in the settings.
+                if this.models.mm_check == Check::Rejected {
+                    this.models.mm_connecting = true;
+                    edit_config(&this.workspace, cx, |config| config.minimax.key.clear());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The key field was committed (Enter, leaving the field) or the plan changed: save the key and check it.
@@ -1702,6 +1782,89 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+}
+
+/// The "API key" row of a provider: the masked field and a line saying where its check stands.
+fn key_row(key: Entity<InputState>, check: Check, cx: &App, empty: &'static str, offline: &'static str) -> SettingItem {
+    let has_key = !key.read(cx).value().trim().is_empty();
+    SettingItem::render(move |_, _, cx| {
+        let muted = cx.theme().muted_foreground;
+        let line: SharedString = match check {
+            Check::Checking => t("models.key_checking").into(),
+            Check::Ok => t("models.key_ok").into(),
+            Check::Rejected => t("models.key_rejected").into(),
+            Check::Offline => offline.into(),
+            Check::Idle if has_key => t("models.key_saved").into(),
+            Check::Idle => empty.into(),
+        };
+        h_flex()
+            .w_full()
+            .justify_between()
+            .gap_3()
+            .child(
+                v_flex().flex_1().min_w_0().child(Label::new(t("models.key_title")).text_sm()).child(
+                    h_flex()
+                        .items_start()
+                        .gap_1p5()
+                        .text_sm()
+                        .text_color(muted)
+                        .when(check == Check::Checking, |row| row.child(div().mt_0p5().child(Spinner::new().small())))
+                        .when(check == Check::Ok, |row| row.child(Icon::new(AssetIcon::Check).small().mt_0p5().text_color(cx.theme().success)))
+                        .when(matches!(check, Check::Rejected | Check::Offline), |row| {
+                            row.child(Icon::new(AssetIcon::TriangleAlert).small().mt_0p5().text_color(cx.theme().warning))
+                        })
+                        .child(div().flex_1().min_w_0().child(line)),
+                ),
+            )
+            .child(div().w(px(200.)).flex_shrink_0().child(Input::new(&key)))
+    })
+}
+
+/// "Disconnect GLM…" / "Disconnect MiniMax…": asks, names the projects that go back to Claude, then disconnects.
+fn disconnect_handler(
+    view: WeakEntity<SettingsView>,
+    workspace: WeakEntity<Workspace>,
+    provider: models::Provider,
+    names: Vec<String>,
+) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + Clone + 'static {
+    move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+        let name = models::provider_name(provider);
+        let body: SharedString = if names.is_empty() {
+            t("models.disconnect_body").into()
+        } else {
+            tr!("models.disconnect_body_moved", names = names.iter().map(|name| format!("«{name}»")).collect::<Vec<_>>().join(", ")).into()
+        };
+        let title: SharedString = tr!("models.disconnect_title", name = name).into();
+        let (view, workspace) = (view.clone(), workspace.clone());
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (view, workspace) = (view.clone(), workspace.clone());
+            alert
+                .title(title.clone())
+                .description(body.clone())
+                .show_cancel(true)
+                .cancel_text(t("common.cancel"))
+                .ok_text(t("models.disconnect_ok"))
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, window, cx| {
+                    let failed = workspace.update(cx, |workspace, cx| workspace.disconnect_provider(provider, cx)).ok().and_then(Result::err);
+                    let _ = view.update(cx, |this, cx| {
+                        let models = &mut this.models;
+                        let (key, check, connecting) = match provider {
+                            models::Provider::Minimax => (&models.mm_key, &mut models.mm_check, &mut models.mm_connecting),
+                            _ => (&models.key, &mut models.check, &mut models.connecting),
+                        };
+                        *check = Check::Idle;
+                        *connecting = false;
+                        key.clone().update(cx, |key, cx| key.set_value("", window, cx));
+                        cx.notify();
+                    });
+                    if let Some(reason) = failed {
+                        window.push_notification(tr!("models.write_failed", reason = reason), cx);
+                    }
+                    true
+                })
+        });
     }
 }
 
@@ -1941,10 +2104,29 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
                     this.models_key_commit(false, cx);
                 }
             }));
+            let saved_mm = models::load(&crate::sync::Paths::real()).minimax.key;
+            let mm_key = cx.new(|cx| {
+                let mut state = InputState::new(window, cx).placeholder(t("models.mm_key_placeholder")).default_value(saved_mm.clone());
+                state.set_masked(true, window, cx);
+                state
+            });
+            subscriptions.push(cx.subscribe_in(&mm_key, window, |this: &mut SettingsView, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.minimax_key_commit(false, cx);
+                }
+            }));
             let mut view = SettingsView {
                 workspace,
                 sync: SyncUi { address, phase, busy: false, pushing: false, error: None, server: None, ticks: 0, sent_at: 0 },
-                models: ModelsUi { key, check: Check::Idle, connecting: false, shell_env: false },
+                models: ModelsUi {
+                    key,
+                    check: Check::Idle,
+                    connecting: false,
+                    mm_key,
+                    mm_check: Check::Idle,
+                    mm_connecting: false,
+                    shell_env: false,
+                },
                 languages: LanguagesUi { statuses: None, busy: Default::default(), errors: Default::default() },
                 fclaude: FclaudeUi {
                     settings: fclaude::settings(&sync::Paths::real().app),

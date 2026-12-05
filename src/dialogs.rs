@@ -43,7 +43,7 @@ pub enum PaletteAction {
     ToggleSidebar,
     ToggleInfo,
     Theme(ThemePref),
-    /// Point Claude Code at Claude or at GLM.
+    /// Move the current project to Claude, GLM or MiniMax.
     UseProvider(crate::models::Provider),
     /// Settings, the Models page.
     ModelsSettings,
@@ -107,15 +107,18 @@ pub fn open_palette(
     }
     let pause_label: &'static str = current.pause.map(|label| &*label.leak()).unwrap_or("");
     let rename_label: &'static str = current.rename.map(|label| &*label.leak()).unwrap_or("");
-    let mut commands = vec![
-        (t("common.new_project"), "⌘N", PaletteAction::NewProject),
-        (t("common.settings"), "⌘,", PaletteAction::Settings),
-        match current.provider {
-            crate::models::Provider::Glm => (t("models.cmd_to_claude"), "", PaletteAction::UseProvider(crate::models::Provider::Claude)),
-            crate::models::Provider::Claude => (t("models.cmd_to_glm"), "", PaletteAction::UseProvider(crate::models::Provider::Glm)),
-        },
-        (t("models.cmd_settings"), "", PaletteAction::ModelsSettings),
-    ];
+    let mut commands = vec![(t("common.new_project"), "⌘N", PaletteAction::NewProject), (t("common.settings"), "⌘,", PaletteAction::Settings)];
+    // The current project's models: a command for each of the other providers.
+    for (provider, label) in [
+        (crate::models::Provider::Claude, t("models.cmd_to_claude")),
+        (crate::models::Provider::Glm, t("models.cmd_to_glm")),
+        (crate::models::Provider::Minimax, t("models.cmd_to_minimax")),
+    ] {
+        if provider != current.provider {
+            commands.push((label, "", PaletteAction::UseProvider(provider)));
+        }
+    }
+    commands.push((t("models.cmd_settings"), "", PaletteAction::ModelsSettings));
     if !rename_label.is_empty() {
         commands.push((rename_label, "", PaletteAction::RenameProject));
     }

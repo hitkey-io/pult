@@ -50,8 +50,8 @@ struct Entry {
     about: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     about_at: Option<u64>,
-    /// Which models the project's sessions use: `claude` or `glm`. `None` — Pult's default. Shared between
-    /// computers (the later choice wins); the GLM key itself stays on each computer.
+    /// Which models the project's sessions use: `claude`, `glm` or `minimax`. `None` — Pult's default. Shared between
+    /// computers (the later choice wins); the keys themselves stay on each computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -251,7 +251,7 @@ pub struct Project {
 }
 
 impl Project {
-    /// The models chosen for this project (`claude` / `glm`); `None` — Pult's default.
+    /// The models chosen for this project (`claude` / `glm` / `minimax`); `None` — Pult's default.
     pub fn provider(&self) -> Option<&str> {
         self.provider.as_deref()
     }
@@ -563,7 +563,7 @@ impl ProjectStore {
         self.save();
     }
 
-    /// Choose the models of a project (`claude` / `glm`). Other computers take the later choice.
+    /// Choose the models of a project (`claude` / `glm` / `minimax`). Other computers take the later choice.
     pub fn set_provider(&mut self, id: &str, provider: &str) {
         let Some(entry) = self.entry_mut(id) else {
             return;
@@ -1026,7 +1026,7 @@ impl ProjectStore {
             let Some((at, provider)) = providers.get(&key_of(entry)) else {
                 continue;
             };
-            if *at > entry.provider_at.unwrap_or(0) && matches!(provider.as_str(), "claude" | "glm") {
+            if *at > entry.provider_at.unwrap_or(0) && matches!(provider.as_str(), "claude" | "glm" | "minimax") {
                 entry.provider = Some(provider.clone());
                 entry.provider_at = Some(*at);
                 adopted.changed = true;
