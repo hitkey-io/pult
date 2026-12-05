@@ -1,10 +1,10 @@
 {
-  "version": "0.8.0",
-  "sha256": "9cbe65ccc793815354bde26c1bf73788b9b7e533814fa73ba946a771c7233a19",
-  "size": 16796044,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.8.0/Pult-0.8.0.dmg",
+  "version": "0.8.1",
+  "sha256": "cfa2c02b7664fbfe5341906d1c89fd1d1ddd24d235b5b0d0239543c5af792cda",
+  "size": 16803470,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.8.1/Pult-0.8.1.dmg",
   "notes": [
-    "MiniMax models for a project: connect an M Plan key in Settings → Models, then pick MiniMax in the project's session panel or with ⌘K",
-    "The session panel's Models switch works from the keyboard too"
+    "MiniMax: a key is checked with a trial request, so a key that has nothing to pay with — a standard platform key instead of an M Plan one — is reported in Settings instead of failing in the session with “insufficient balance”",
+    "Settings → Models has a link to the page with the M Plan key (Plan Details)"
   ]
 }
