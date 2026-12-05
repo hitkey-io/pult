@@ -1,13 +1,13 @@
 {
-  "version": "2.1.332-177",
-  "sha256": "93d0c41767fde42999425795eba2376d1074957293af92be47ec262d81a41d75",
-  "size": 4874095,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-177/fclaude-macos.zip",
+  "version": "2.1.332-179",
+  "sha256": "3add5697378a2075171cfc52bd6d711c9f53b648e059180681b1a69b1c5873a5",
+  "size": 4886051,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-179/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The dialog that shows a plan longer than the window keeps the choices on the screen: the plan scrolls under the wheel, a row a notch. Before, the plan filled the window and the choices could not be seen or reached",
-    "The dialog without a plan stands at the bottom of the window, under the conversation",
+    "The Status tab of /status is as in Claude Code: a \"Features\" row when a variable switches the API's feature flags off, a \"System diagnostics\" section with the installation warnings, and the MCP servers counted by the state each one has; the Usage and Stats tabs keep their empty row",
     "The command list's window on a narrow terminal follows the rows of its entries, and a long description is cut at the column",
+    "The dialog that shows a plan longer than the window keeps the choices on the screen and scrolls the plan under the wheel",
     "Sessions on Claude answer: the request to the model is as it was in 2.1.332-159"
   ]
 }
