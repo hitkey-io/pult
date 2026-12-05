@@ -1,12 +1,16 @@
 {
-  "version": "2.1.332-159",
-  "sha256": "c71a7e8a43dab12cc0facb7ef0e75e36a1b3abf3a73903c38ac8f5677e4862bf",
-  "size": 4874498,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-159/fclaude-macos.zip",
+  "version": "2.1.332-168",
+  "sha256": "f13c30bae9c147f01b27c0d516ccc62fa86b42af11b8ca33a376bd187252d717",
+  "size": 4991233,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-168/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The standalone agent (fuckmode) is the only mode: the plain mode, where a turn was answered by the installed claude, is removed with everything that served it",
-    "--fuckmode and FORGE_FUCKMODE are no longer accepted: Pult 0.8.x and older with Fuckmode on will not start a session until a Pult version without the flag is out",
-    "--mcp-config and --strict-mcp-config now reach the program's own MCP client"
+    "A request to the model is Claude Code's own: its system prompt, the reminders in front of the first message, a message of the system after it, and its tools — thirteen sent in full, the others loaded through ToolSearch. Workflow, DesignSync, the cron tools, Monitor, ScheduleWakeup and a command in the background are offered but answer that this build cannot run them",
+    "A Stop hook that objects makes the model go on after every answer, up to eight times in a row, as in Claude Code; the transcript's stop_hook_summary carries the errors of the hooks",
+    "The block of a running command is the original's three rows and scrolls away with the conversation; a pill returns to the bottom",
+    "After a turn the reads and shell commands that changed nothing fold into one summary row; files in tool rows are named relative to the folder as in Claude Code",
+    "The slash-command list stands above the input box with five rows and lists /auto-mode-setup; the header names Claude Code; the effort hint stands in the mode row",
+    "The registry record has pidDomain and asksForConvertedSkills; the status reports carry what is asked and what failed",
+    "The sign-in is read from ~/.claude/.credentials.json on macOS too, and goes to a non-default address as the original sends it"
   ]
 }
