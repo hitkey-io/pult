@@ -1,10 +1,11 @@
 {
-  "version": "2.1.332-186",
-  "sha256": "3d2f184b9febdc4a3f262dab968d99da9718032a3ea6b4ca8e1686d1d1971a9d",
-  "size": 4907867,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-186/fclaude-macos.zip",
+  "version": "2.1.332-188",
+  "sha256": "8af1ec79bfd0aad2a1ac9dd2f9d11c5122e45de44e5af8616df73c1e9f826137",
+  "size": 5005519,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-188/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "`fclaude login` opens the sign-in request Claude Code opens: at claude.com/cai/oauth/authorize, which hands over to claude.ai, with the scopes Claude Code asks for. Before, it went to the console's own address, which answered \"Authorization failed — Invalid request format\" to this client"
+    "Claude in Chrome goes through the relay of Claude Code (wss://bridge.claudeusercontent.com): the extension takes the session's permission mode, so a session that asks nobody is not asked on a new site",
+    "A call that did not leave through the relay goes on by the browser's local connection as before; FCLAUDE_CHROME_RELAY=off turns the relay off"
   ]
 }
