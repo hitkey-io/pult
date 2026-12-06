@@ -1,0 +1,2 @@
+The session panel shows a subproject's neighbours as one row, "Neighbours: 2 sessions · 1 working"; hovering it shows who they are, what they do and which files they changed in the last two hours
+The Documentation card lists the repositories under the mode first; the others are folded into "Without the mode: N", each with a quiet "Switch on…"; "Add repository…" is a + in the card's header
