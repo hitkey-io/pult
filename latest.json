@@ -1,10 +1,10 @@
 {
-  "version": "0.8.2",
-  "sha256": "9d75fb026fbfaef90a1908a85db5766f75a865a1958891d62baeda7641bdef06",
-  "size": 16800177,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.8.2/Pult-0.8.2.dmg",
+  "version": "0.8.3",
+  "sha256": "e4817b2309f5210805a6fe40afb41ef09c19c83cd9838197e20182ab17d368da",
+  "size": 16745455,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.8.3/Pult-0.8.3.dmg",
   "notes": [
-    "Fuck Claude has a single mode: Pult starts sessions through fclaude without a flag, as its build 2.1.332-159 does; the \"Normal | Fuckmode\" switch, the palette commands of the mode and its notifications are gone",
-    "A Fuck Claude build older than 2.1.332-159 is not started: its sessions run through Claude Code, and Settings → Fuck Claude says so and offers \"Update\""
+    "The session panel shows a subproject's neighbours as one row, \"Neighbours: 2 sessions · 1 working\"; hovering it shows who they are, what they do and which files they changed in the last two hours",
+    "The Documentation card lists the repositories under the mode first; the others are folded into \"Without the mode: N\", each with a quiet \"Switch on…\"; \"Add repository…\" is a + in the card's header"
   ]
 }
