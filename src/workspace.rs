@@ -225,9 +225,9 @@ pub struct Workspace {
     typed: HashMap<String, (String, std::time::Instant)>,
     /// Projects whose session did not take Pult's `/rename`: not tried again while Pult runs.
     rename_failed: HashSet<String>,
-    /// What the current subproject's session knows about its neighbours (`journal::summary`), shown in the session
-    /// panel; empty for an ordinary project.
-    neighbours: String,
+    /// The current subproject's neighbours as its session knows them (`journal::neighbours_of`), shown in the
+    /// session panel; empty for an ordinary project.
+    neighbours: Vec<crate::journal::Neighbour>,
     /// Project keys that changed (split, merge, rename): a session start that was running at that moment
     /// still reports under the key it began with.
     rekeyed: HashMap<String, String>,
@@ -342,7 +342,7 @@ impl Workspace {
             last_sub: HashMap::new(),
             reveal: None,
             rekeyed: HashMap::new(),
-            neighbours: String::new(),
+            neighbours: Vec::new(),
             typed: HashMap::new(),
             rename_failed: HashSet::new(),
             _appearance: None,
@@ -3379,8 +3379,8 @@ impl Workspace {
 
     fn refresh_neighbours(&mut self) {
         self.neighbours = match self.current() {
-            Some(project) if project.sub().is_some() => crate::journal::summary(&crate::journal::data_dir(), project.id()),
-            _ => String::new(),
+            Some(project) if project.sub().is_some() => crate::journal::neighbours_of(&crate::journal::data_dir(), project.id()),
+            _ => Vec::new(),
         };
     }
 
@@ -3393,7 +3393,7 @@ impl Workspace {
 
     /// For checking without clicks: `PULT_DO` runs commands at launch, separated by `;` —
     /// `add:<folder>`, `new:<name>`, `split:<project>:<first>:<second>`, `sub:<project>:<name>`, `about:<key>:<text>`, `remove:<key>`,
-    /// `show:<key>`.
+    /// `show:<key>`, `info` (open the session panel), `dark` (dark theme).
     pub(crate) fn run_script(&mut self, script: &str, window: &mut Window, cx: &mut Context<Self>) {
         for command in script.split(';') {
             let parts: Vec<&str> = command.trim().split(':').collect();
@@ -3463,6 +3463,7 @@ impl Workspace {
                     self.code_stuck.insert(id.to_string(), (stuck, manifest));
                 }
                 ["info"] => self.info_open = true,
+                ["dark"] => gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, Some(window), cx),
                 ["ideas", id] => self.open_ideas(id, window, cx),
                 ["docs-enable", ..] | ["docs-add", ..] => self.docs_script(&parts, window, cx),
                 ["resume", id] => {
@@ -4631,6 +4632,58 @@ impl Workspace {
         });
     }
 
+    /// The "Neighbours" value: how many sessions work next to this one, and on hover a card with each of them —
+    /// its state, what it does, the files it changed in the last two hours. The rules the session gets with the same
+    /// facts are for the model and are not shown.
+    fn render_neighbours(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (success, info) = (theme.success, theme.info);
+        let total = self.neighbours.len() as u64;
+        let working = self.neighbours.iter().filter(|neighbour| neighbour.state == "working").count() as u64;
+        let summary = if working > 0 {
+            tr!("workspace.neighbours_summary", sessions = crate::i18n::count(total, "workspace.neighbour_sessions"), working = crate::i18n::count(working, "workspace.neighbours_working"))
+        } else {
+            crate::i18n::count(total, "workspace.neighbour_sessions")
+        };
+        let neighbours = self.neighbours.clone();
+        gpui_kit::component::hover_card::HoverCard::new("session-neighbours")
+            .anchor(gpui_kit::Anchor::TopLeft)
+            .trigger(div().id("session-neighbours-trigger").child(SharedString::from(summary)))
+            .content(move |_, _, cx| {
+                let theme = cx.theme();
+                let muted = theme.muted_foreground;
+                v_flex().w_72().gap_2().text_sm().children(neighbours.iter().map(|neighbour| {
+                    let dot = match neighbour.state {
+                        "working" => success,
+                        "waiting" => info,
+                        _ => muted,
+                    };
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .child(div().flex_none().size_2().rounded_full().bg(dot))
+                                .child(div().min_w_0().truncate().font_medium().child(SharedString::from(neighbour.name.clone())))
+                                .child(div().flex_none().text_xs().text_color(muted).child(neighbour.state_word())),
+                        )
+                        .when(!neighbour.about.is_empty(), |this| {
+                            this.child(div().pl_3p5().text_xs().text_color(muted).child(SharedString::from(neighbour.about.clone())))
+                        })
+                        .when(!neighbour.files.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .pl_3p5()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(SharedString::from(tr!("journal.edited_in_two_hours", files = neighbour.files.join(", ")))),
+                            )
+                        })
+                }))
+            })
+            .into_any_element()
+    }
+
     fn render_session(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
@@ -4957,6 +5010,10 @@ impl Workspace {
                                     ),
                             )
                     })
+                    // What this subproject's session knows about the others: the count here, who they are on hover.
+                    .when(!self.neighbours.is_empty(), |this| {
+                        this.child(row(t("workspace.neighbours_row"), self.render_neighbours(cx)))
+                    })
                     .child(row(
                         "ID",
                         h_flex()
@@ -4981,26 +5038,6 @@ impl Workspace {
                             .into_any_element(),
                     )),
             )
-            .when(!self.neighbours.is_empty(), |this| {
-                this.child(
-                    v_flex()
-                        .px_2()
-                        .pb_2()
-                        .gap_1p5()
-                        .child(div().text_xs().text_color(muted).child(t("workspace.what_neighbours_know")))
-                        .child(
-                            div()
-                                .p_2()
-                                .border_1()
-                                .border_color(border)
-                                .rounded(cx.theme().radius)
-                                .bg(cx.theme().muted)
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .text_xs()
-                                .child(SharedString::from(self.neighbours.clone())),
-                        ),
-                )
-            })
             .child(
                 h_flex()
                     .flex_wrap()

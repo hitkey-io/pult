@@ -322,8 +322,64 @@ fn summary_text(dir: &Path, me: &Member, all: &[Member], at: u64, stable: bool) 
     lines.join("\n")
 }
 
-/// What the key's session knows about its neighbours — also shown in the session panel. Empty: not a
-/// subproject, or no neighbours.
+/// One neighbour as the session panel shows it to a person (the session gets the same facts as text).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Neighbour {
+    pub name: String,
+    /// `working`, `waiting`, `paused`, `remote` or `idle`.
+    pub state: &'static str,
+    pub about: String,
+    pub files: Vec<String>,
+}
+
+impl Neighbour {
+    pub fn state_word(&self) -> &'static str {
+        state_word(self.state)
+    }
+}
+
+/// The key's neighbours, for the session panel: the facts of `summary` without the rules meant for the model.
+pub fn neighbours_of(dir: &Path, key: &str) -> Vec<Neighbour> {
+    let Some(all) = members(&dir.join("state.json")) else {
+        return Vec::new();
+    };
+    let Some(me) = all.iter().find(|member| member.key == key && member.sub.is_some()) else {
+        return Vec::new();
+    };
+    let near = neighbours(&all, me);
+    if near.is_empty() {
+        return Vec::new();
+    }
+    let at = now();
+    let records = read_records(dir);
+    let status = fresh_status(dir, at);
+    near.into_iter()
+        .map(|other| {
+            let mut files: Vec<String> = Vec::new();
+            for record in records.iter().rev().filter(|record| record.kind == Kind::Edit && record.key == other.key) {
+                if at.saturating_sub(record.t) > RECENT_WINDOW {
+                    break;
+                }
+                let file = shown(record.file.as_deref().unwrap_or_default(), &other.path);
+                if !files.contains(&file) {
+                    files.push(file);
+                }
+                if files.len() == FILES_SHOWN {
+                    break;
+                }
+            }
+            Neighbour {
+                name: plain(other.sub.as_deref().unwrap_or_default()),
+                state: state_of(other, &status, &records, at),
+                about: clean_about(&other.about),
+                files,
+            }
+        })
+        .collect()
+}
+
+/// What the key's session knows about its neighbours, as the session gets it. Empty: not a subproject, or no
+/// neighbours.
 pub fn summary(dir: &Path, key: &str) -> String {
     let Some(all) = members(&dir.join("state.json")) else {
         return String::new();

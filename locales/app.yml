@@ -1025,9 +1025,32 @@ workspace:
   what_it_does_title:
     en: "What “%{name}” does"
     ru: "Чем занимается «%{name}»"
-  what_neighbours_know:
-    en: "What this session knows about its neighbours"
-    ru: "Что эта сессия знает о соседях"
+  neighbours_row:
+    en: "Neighbours"
+    ru: "Соседи"
+  neighbours_summary:
+    en: "%{sessions} · %{working}"
+    ru: "%{sessions} · %{working}"
+  neighbour_sessions:
+    one:
+      en: "%{count} session"
+      ru: "%{count} сессия"
+    few:
+      en: "%{count} sessions"
+      ru: "%{count} сессии"
+    many:
+      en: "%{count} sessions"
+      ru: "%{count} сессий"
+  neighbours_working:
+    one:
+      en: "%{count} working"
+      ru: "%{count} работает"
+    few:
+      en: "%{count} working"
+      ru: "%{count} работают"
+    many:
+      en: "%{count} working"
+      ru: "%{count} работают"
   session_belongs_to_subproject:
     en: "This session is pinned to the subproject “%{name}”. One conversation belongs to one subproject."
     ru: "Эта сессия закреплена за подпроектом «%{name}». Одна переписка — у одного подпроекта."
@@ -2095,12 +2118,12 @@ docs:
   looking:
     en: "Looking at what the session changed…"
     ru: "Смотрю, что меняла сессия…"
-  own_repository:
-    en: "Session repository"
-    ru: "Репозиторий сессии"
-  changed_repositories:
-    en: "Repositories this session changed"
-    ru: "Репозитории, которые меняла сессия"
+  session_folder:
+    en: "session folder"
+    ru: "папка сессии"
+  without_mode:
+    en: "Without the mode: %{count}"
+    ru: "Без режима: %{count}"
   nothing_changed:
     en: "The session hasn’t changed any repository yet."
     ru: "Сессия ещё не меняла репозитории."
@@ -2110,9 +2133,6 @@ docs:
   not_a_repository:
     en: "There is no git repository in this folder."
     ru: "В этой папке нет git-репозитория."
-  row_off:
-    en: "off"
-    ru: "выключен"
   row_waiting_pull:
     en: "waiting for git pull"
     ru: "ждёт git pull"
@@ -2128,12 +2148,6 @@ docs:
   not_this_session:
     en: "not by this session"
     ru: "не этой сессией"
-  more_rows:
-    en: "%{count} more"
-    ru: "Ещё %{count}"
-  fewer:
-    en: "Show fewer"
-    ru: "Свернуть"
   more_files:
     en: "and %{count} more"
     ru: "и ещё %{count}"

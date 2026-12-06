@@ -34,7 +34,6 @@ use crate::projects::Project;
 
 /// How often the card of the session on screen is looked at again (it runs git).
 const REFRESH: Duration = Duration::from_secs(4);
-const ROWS_SHOWN: usize = 5;
 const FILES_SHOWN: usize = 3;
 
 /// What the card of one session shows.
@@ -53,7 +52,7 @@ pub(crate) struct DocsState {
     sessions: HashMap<String, SessionDocs>,
     loading: bool,
     loaded: Option<(String, Instant)>,
-    /// Sessions whose list is shown whole, not only the first rows.
+    /// Sessions whose group of repositories without the mode is open.
     expanded: BTreeSet<String>,
     /// Working copies added to a session's card by hand ("Add repository…").
     added: HashMap<String, Vec<PathBuf>>,
@@ -236,8 +235,20 @@ impl Workspace {
                 this.child(
                     h_flex().gap_1p5().text_xs().font_normal().text_color(muted).child(div().size_2().rounded_full().bg(color)).child(label),
                 )
+            })
+            .when(project.session().is_some(), |this| {
+                let (workspace, id) = (cx.entity().downgrade(), project.id().to_string());
+                this.child(
+                    Button::new("docs-add")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Plus)
+                        .tooltip(t("docs.add_repository"))
+                        .on_click(move |_, window, cx| {
+                            let _ = workspace.update(cx, |this, cx| this.add_docs_repository(&id, window, cx));
+                        }),
+                )
             });
-        let label = |text: &'static str| div().text_xs().text_color(muted).child(text);
 
         let mut body = v_flex().p_2().gap_1().items_start();
         match docs {
@@ -246,42 +257,45 @@ impl Workspace {
                 body = body.child(h_flex().gap_2().child(Spinner::new().xsmall().color(muted)).child(div().text_color(muted).child(t("docs.looking"))))
             }
             Some(docs) => {
-                if let Some(own) = &docs.own {
-                    body = body.child(label(t("docs.own_repository"))).child(self.render_repo_row(project, own, 0, cx));
+                // The session's own repository first, then the ones it changed; those under the mode stand as rows,
+                // the rest fold into one group: they are there to be switched on, not read.
+                let all: Vec<(bool, &RepoStatus)> =
+                    docs.own.iter().map(|row| (true, row)).chain(docs.changed.iter().map(|row| (false, row))).collect();
+                let (on, off): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, row)| row.on);
+                for (index, (own, row)) in on.iter().enumerate() {
+                    body = body.child(self.render_repo_row(project, row, *own, index, cx));
                 }
-                if !docs.changed.is_empty() {
+                if !off.is_empty() {
                     let session = project.session().unwrap_or_default().to_string();
-                    let all = self.docs.expanded.contains(&session);
-                    let shown = if all { docs.changed.len() } else { docs.changed.len().min(ROWS_SHOWN) };
-                    body = body.child(div().pt_1().child(label(t("docs.changed_repositories"))));
-                    for (index, row) in docs.changed.iter().take(shown).enumerate() {
-                        body = body.child(self.render_repo_row(project, row, index + 1, cx));
-                    }
-                    if docs.changed.len() > ROWS_SHOWN {
-                        let text = if all { t("docs.fewer").to_string() } else { tr!("docs.more_rows", count = docs.changed.len() - ROWS_SHOWN) };
-                        let workspace = cx.entity().downgrade();
-                        body = body.child(Button::new("docs-rows").ghost().xsmall().label(SharedString::from(text)).on_click(move |_, _, cx| {
-                            let _ = workspace.update(cx, |this, cx| {
-                                if !this.docs.expanded.remove(&session) {
-                                    this.docs.expanded.insert(session.clone());
-                                }
-                                cx.notify();
-                            });
-                        }));
+                    let open = self.docs.expanded.contains(&session);
+                    let workspace = cx.entity().downgrade();
+                    body = body.child(
+                        h_flex().w_full().when(!on.is_empty(), |this| this.pt_1().border_t_1().border_color(border)).child(
+                            Button::new("docs-off-group")
+                                .ghost()
+                                .small()
+                                .icon(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                                .label(SharedString::from(tr!("docs.without_mode", count = off.len())))
+                                .on_click(move |_, _, cx| {
+                                    let _ = workspace.update(cx, |this, cx| {
+                                        if !this.docs.expanded.remove(&session) {
+                                            this.docs.expanded.insert(session.clone());
+                                        }
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                    );
+                    if open {
+                        for (index, (own, row)) in off.iter().enumerate() {
+                            body = body.child(self.render_off_row(project, row, *own, on.len() + index, cx));
+                        }
                     }
                 }
                 if docs.own.is_none() && docs.changed.is_empty() {
                     body = body.child(div().text_color(muted).child(t("docs.nothing_changed")));
                 }
             }
-        }
-        if project.session().is_some() {
-            let (workspace, id) = (cx.entity().downgrade(), project.id().to_string());
-            body = body.child(div().pt_1().child(Button::new("docs-add").ghost().small().label(t("docs.add_repository")).on_click(
-                move |_, window, cx| {
-                    let _ = workspace.update(cx, |this, cx| this.add_docs_repository(&id, window, cx));
-                },
-            )));
         }
 
         v_flex()
@@ -294,18 +308,55 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// One working copy in the card: its name and place, its state, and what can be done.
-    fn render_repo_row(&self, project: &Project, row: &RepoStatus, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// A working copy without the mode, in the folded group: its name and place, and a quiet "Switch on…".
+    fn render_off_row(&self, project: &Project, row: &RepoStatus, own: bool, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, mono) = (theme.muted_foreground, theme.mono_font_family.clone());
+        let (workspace, id, top) = (cx.entity().downgrade(), project.id().to_string(), row.path.clone());
+        let remote = self.elsewhere(project).is_some();
+        h_flex()
+            .w_full()
+            .gap_2()
+            .py_1()
+            .pl_5()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .min_w_0()
+                            .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
+                            .when(own, |this| this.child(div().flex_none().text_xs().text_color(muted).child(t("docs.session_folder")))),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(mono)
+                            .text_xs()
+                            .text_color(muted)
+                            .child(SharedString::from(place(self.store.root(), &row.path))),
+                    ),
+            )
+            .child(
+                Button::new(("docs-on", index)).ghost().xsmall().label(t("docs.enable")).disabled(remote).on_click(move |_, window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.open_docs_enable(&id, top.clone(), window, cx));
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// One working copy under the mode in the card: its name and place, its state, and what can be done.
+    fn render_repo_row(&self, project: &Project, row: &RepoStatus, own: bool, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let menu = row.id.clone().filter(|_| row.on).map(|repo| self.render_row_menu(row, repo, index, cx));
         let theme = cx.theme();
         let (muted, border, mono, danger, info, success) =
             (theme.muted_foreground, theme.border, theme.mono_font_family.clone(), theme.danger, theme.info, theme.success);
         let workspace = cx.entity().downgrade();
         let id = project.id().to_string();
-        let remote = self.elsewhere(project).is_some();
-        let (state, color) = if !row.on {
-            (t("docs.row_off").to_string(), muted)
-        } else if row.waiting_pull {
+        let (state, color) = if row.waiting_pull {
             (t("docs.row_waiting_pull").to_string(), muted)
         } else if row.broken.is_some() {
             (t("docs.state_broken").to_string(), danger)
@@ -330,7 +381,13 @@ impl Workspace {
                     .w_full()
                     .justify_between()
                     .gap_2()
-                    .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .min_w_0()
+                            .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
+                            .when(own, |this| this.child(div().flex_none().text_xs().text_color(muted).child(t("docs.session_folder")))),
+                    )
                     .child(
                         h_flex()
                             .flex_none()
@@ -351,16 +408,6 @@ impl Workspace {
             );
         let note = |text: String, color| div().text_xs().text_color(color).child(SharedString::from(text));
 
-        if !row.on {
-            let (workspace, id, top) = (workspace.clone(), id.clone(), row.path.clone());
-            return block
-                .child(div().pt_1().child(Button::new(("docs-on", index)).outline().small().label(t("docs.enable")).disabled(remote).on_click(
-                    move |_, window, cx| {
-                        let _ = workspace.update(cx, |this, cx| this.open_docs_enable(&id, top.clone(), window, cx));
-                    },
-                )))
-                .into_any_element();
-        }
         if row.waiting_pull {
             return block.child(note(t("docs.waiting_pull").to_string(), muted)).into_any_element();
         }
