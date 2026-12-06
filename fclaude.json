@@ -1,11 +1,11 @@
 {
-  "version": "2.1.332-183",
-  "sha256": "e94be6ea50b1f863338da6027303c039a2ede1cd1f25d1af93f65bef47ac5ecc",
-  "size": 4908340,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-183/fclaude-macos.zip",
+  "version": "2.1.332-185",
+  "sha256": "75bef045b0185e1a99e5c8612b2334d8086244b2c067621662c5a4622b7bf836",
+  "size": 4907838,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-185/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The Config tab of /status lists the settings as Claude Code lists them: \"Open agents view by default\" and \"← opens agents\" are gone",
-    "\"Default permission mode\" names the built-in default with \"(default)\" after it when nothing is picked, as Claude Code does; the built-in default here is Manual, where Claude Code's is Auto"
+    "A refreshed claude.ai sign-in is written back to where it was read from and into this program's own store, and a refused refresh makes the program look for a pair that another process refreshed. Before, the refresh stayed in memory: the server ends a refresh token once it has been used, so the first session that refreshed signed out every other session on Claude",
+    "A sign-in that Claude Code emptied counts as no sign-in: the program says so instead of \"Invalid request format\", and its own `fclaude login` works again"
   ]
 }
