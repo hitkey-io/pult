@@ -1,16 +1,11 @@
 {
-  "version": "2.1.332-181",
-  "sha256": "7314102adc0801f4146565d501f51a96d5903c54e95ba26d9999ffbdbc8b395a",
-  "size": 4908479,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-181/fclaude-macos.zip",
+  "version": "2.1.332-183",
+  "sha256": "e94be6ea50b1f863338da6027303c039a2ede1cd1f25d1af93f65bef47ac5ecc",
+  "size": 4908340,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-183/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Claude's questions can be answered with the mouse, as in Claude Code: a click on a choice, on \"Type something\", on \"Submit\", on \"Submit answers\" or on \"Cancel\" acts as Enter on that row",
-    "Claude's questions wait as long as you do: a question left open is no longer closed and refused after ten minutes",
-    "A question left with Esc or Cancel is kept as Claude Code keeps it: \"Declined to answer Claude's questions:\" with each question and its choices",
-    "A question with choices to tick has the tab row and the \"Review your answers\" page even when it is the only question; submitting with nothing ticked declines",
-    "The dialog of Claude's questions stands where Claude Code puts it, at the bottom of the window over the rule with the session's name; the choices' descriptions wrap, and the rows with a text field say how to open the editor (Ctrl+G) on the typed answer",
-    "Read gives a picture file (PNG, JPEG, GIF, WebP) to the model as the picture itself, as Claude Code does. Before, the call failed and a session could not look at a screenshot or a photo",
-    "A file that is not there is said so as Claude Code says it, with the working directory"
+    "The Config tab of /status lists the settings as Claude Code lists them: \"Open agents view by default\" and \"← opens agents\" are gone",
+    "\"Default permission mode\" names the built-in default with \"(default)\" after it when nothing is picked, as Claude Code does; the built-in default here is Manual, where Claude Code's is Auto"
   ]
 }
