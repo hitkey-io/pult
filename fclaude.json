@@ -1,11 +1,10 @@
 {
-  "version": "2.1.332-185",
-  "sha256": "75bef045b0185e1a99e5c8612b2334d8086244b2c067621662c5a4622b7bf836",
-  "size": 4907838,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-185/fclaude-macos.zip",
+  "version": "2.1.332-186",
+  "sha256": "3d2f184b9febdc4a3f262dab968d99da9718032a3ea6b4ca8e1686d1d1971a9d",
+  "size": 4907867,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-186/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "A refreshed claude.ai sign-in is written back to where it was read from and into this program's own store, and a refused refresh makes the program look for a pair that another process refreshed. Before, the refresh stayed in memory: the server ends a refresh token once it has been used, so the first session that refreshed signed out every other session on Claude",
-    "A sign-in that Claude Code emptied counts as no sign-in: the program says so instead of \"Invalid request format\", and its own `fclaude login` works again"
+    "`fclaude login` opens the sign-in request Claude Code opens: at claude.com/cai/oauth/authorize, which hands over to claude.ai, with the scopes Claude Code asks for. Before, it went to the console's own address, which answered \"Authorization failed — Invalid request format\" to this client"
   ]
 }
