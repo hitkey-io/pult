@@ -1,13 +1,11 @@
 {
-  "version": "2.1.332-189",
-  "sha256": "3adcaa4578ac4d547e857fff60ec3391a7fae975a7b7dd213826b7a83e7657ba",
-  "size": 5021693,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-189/fclaude-macos.zip",
+  "version": "2.1.332-190",
+  "sha256": "ec75cc69f24d72f41d4cb5b45cb11db22ac57f5b76842d8ff687ddbda6f48a35",
+  "size": 5101037,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-190/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "While a turn runs, the spinner stays at the bottom of the screen above the prompt, as in Claude Code: the block of running calls grows above it and no longer pushes it down",
-    "A tip stands under the spinner from the second turn of a process on, chosen and counted as Claude Code chooses it; the first turn has none",
-    "The block of running calls follows Claude Code: each call under its own label in the first group of the turn (Reading calc.py, Counting slowly), a running summary later (Reading 1 file, running 1 shell command…); a quick call is seen too, the block stays a moment after it is done",
-    "A queued message names ctrl+enter as the key that sends it now (ctrl+x ctrl+s inside tmux or screen)"
+    "A message queued while Claude works goes to Claude with the next tool results, inside the turn, as Claude Code does: Claude answers it without a second turn, and no duration row comes between; the echo of the message stands in the conversation from the moment it is queued",
+    "The calls that answer a queued message are shown under their own labels again (Reading calc.py), not as a running summary"
   ]
 }
