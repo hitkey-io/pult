@@ -1,11 +1,13 @@
 {
-  "version": "2.1.332-188",
-  "sha256": "8af1ec79bfd0aad2a1ac9dd2f9d11c5122e45de44e5af8616df73c1e9f826137",
-  "size": 5005519,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-188/fclaude-macos.zip",
+  "version": "2.1.332-189",
+  "sha256": "3adcaa4578ac4d547e857fff60ec3391a7fae975a7b7dd213826b7a83e7657ba",
+  "size": 5021693,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-189/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Claude in Chrome goes through the relay of Claude Code (wss://bridge.claudeusercontent.com): the extension takes the session's permission mode, so a session that asks nobody is not asked on a new site",
-    "A call that did not leave through the relay goes on by the browser's local connection as before; FCLAUDE_CHROME_RELAY=off turns the relay off"
+    "While a turn runs, the spinner stays at the bottom of the screen above the prompt, as in Claude Code: the block of running calls grows above it and no longer pushes it down",
+    "A tip stands under the spinner from the second turn of a process on, chosen and counted as Claude Code chooses it; the first turn has none",
+    "The block of running calls follows Claude Code: each call under its own label in the first group of the turn (Reading calc.py, Counting slowly), a running summary later (Reading 1 file, running 1 shell command…); a quick call is seen too, the block stays a moment after it is done",
+    "A queued message names ctrl+enter as the key that sends it now (ctrl+x ctrl+s inside tmux or screen)"
   ]
 }
