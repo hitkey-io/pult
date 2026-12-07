@@ -1,11 +1,12 @@
 {
-  "version": "2.1.332-190",
-  "sha256": "ec75cc69f24d72f41d4cb5b45cb11db22ac57f5b76842d8ff687ddbda6f48a35",
-  "size": 5101037,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-190/fclaude-macos.zip",
+  "version": "2.1.332-191",
+  "sha256": "acf9e19838ba8b0814758d306aa24c8e672ac8106758f88aae8670aa247cbd64",
+  "size": 5045944,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-191/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "A message queued while Claude works goes to Claude with the next tool results, inside the turn, as Claude Code does: Claude answers it without a second turn, and no duration row comes between; the echo of the message stands in the conversation from the moment it is queued",
-    "The calls that answer a queued message are shown under their own labels again (Reading calc.py), not as a running summary"
+    "What the model thinks between its tool calls no longer fills the conversation: the thinking text stands under the label of the call it precedes, dim and italic, and the calls of a run are folded into one row that opens with the time of the thinking (\"Thought for 12s, read 2 files, ran 6 shell commands\"), as Claude Code does",
+    "The block of running calls stays until something else takes its place, so a quick call is still seen",
+    "Calls that start in one message are counted in the block from the start (\"Reading 2 files…\"), and several shell commands at once are shown under the label of the last of them"
   ]
 }
