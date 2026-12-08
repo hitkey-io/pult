@@ -1,11 +1,10 @@
 {
-  "version": "2.1.332-192",
-  "sha256": "be2a9037a8769db2d8885743f7a2420137d74aa4343c9fb1b3eb7a2483400354",
-  "size": 5048035,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-192/fclaude-macos.zip",
+  "version": "2.1.332-193",
+  "sha256": "5cec457a9f60a5b7197de29e27e3085a938f63c684f46e0b4048d61f75bab78b",
+  "size": 5079325,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-193/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Compaction works again when the conversation grew past the window in one step: a summary request that does not fit is asked again without the oldest messages, as Claude Code does.",
-    "`/restart` keeps the conversation in one piece: its two lines hang under the last line now, and a service line without a parent no longer cuts off what was said before it."
+    "Ctrl+Enter while a shell command runs moves the command to the background instead of stopping it, as Claude Code does: the call answers at once, the queued messages reach the model with its result, and the model is told when the command ends."
   ]
 }
