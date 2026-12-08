@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-195",
-  "sha256": "04e71f86d7d5bc3dbc13e39f24a97ba2358b8db3a43cd004322de68555b94da4",
-  "size": 5131020,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-195/fclaude-macos.zip",
+  "version": "2.1.332-196",
+  "sha256": "8e55c48eb1945f8216019d466bc01d741a0004741d576570d7087397ba467778",
+  "size": 5175655,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-196/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The launch header names Fuck Claude, where the original prints its own name. Nothing else changes: requests and prompts are the original's."
+    "/login and `fclaude login` now sign in the way Claude Code does, and the sign-in is kept where Claude Code keeps it: one sign-in for Claude Code, fclaude and Pult."
   ]
 }
