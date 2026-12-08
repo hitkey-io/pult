@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-197",
-  "sha256": "0a012d8c75aae129e6dd06ce799807563fc604cc5f2fa644438621a02044576e",
-  "size": 5173721,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-197/fclaude-macos.zip",
+  "version": "2.1.332-198",
+  "sha256": "6191d9f373e125174ef7a1ea22c5884566d89f4e8257df9e9e032757cc968e0b",
+  "size": 5178654,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-198/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "A new session no longer hangs in \"Compacting conversation…\": it runs in the model's own window (1M) from the first request, and a conversation with nothing to summarise is not compacted."
+    "Claude's questions no longer cut a long text: a long question and long choice labels wrap as Claude Code wraps them, and a dialog taller than the window takes the whole window instead of losing its top rows."
   ]
 }
