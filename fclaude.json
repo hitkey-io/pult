@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-198",
-  "sha256": "6191d9f373e125174ef7a1ea22c5884566d89f4e8257df9e9e032757cc968e0b",
-  "size": 5178654,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-198/fclaude-macos.zip",
+  "version": "2.1.332-199",
+  "sha256": "8f55d09bca0218c9518836321487a0085235268e3e3f73b2f22c6c8b198d02f7",
+  "size": 5191271,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-199/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Claude's questions no longer cut a long text: a long question and long choice labels wrap as Claude Code wraps them, and a dialog taller than the window takes the whole window instead of losing its top rows."
+    "MCP tools keep working after a move to a worktree (before: \"not available in this session\" for every MCP tool); /mcp → Reconnect reconnects the server in the session's own pool; a tool that is not available says why instead of \"do not call it again\"; the Claude in Chrome relay reconnects by itself after a loss."
   ]
 }
