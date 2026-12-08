@@ -1,11 +1,10 @@
 {
-  "version": "2.1.332-194",
-  "sha256": "68eeb9db8613b1af2a4623ae56aab090e4e79a2ebb5b46c1012b73ddc71f3790",
-  "size": 5131025,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-194/fclaude-macos.zip",
+  "version": "2.1.332-195",
+  "sha256": "04e71f86d7d5bc3dbc13e39f24a97ba2358b8db3a43cd004322de68555b94da4",
+  "size": 5131020,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-195/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The plan dialog follows Claude Code: its choices take a mouse click, Esc shows \"Rejected Claude's plan:\" with the plan in a box, shift+tab under the words approves the plan and sends the words as the next message, and an approved plan is told to the model in the original's words.",
-    "A word between asterisks or underscores is drawn in italics, as Claude Code draws it."
+    "The launch header names Fuck Claude, where the original prints its own name. Nothing else changes: requests and prompts are the original's."
   ]
 }
