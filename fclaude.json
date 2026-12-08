@@ -1,10 +1,11 @@
 {
-  "version": "2.1.332-193",
-  "sha256": "5cec457a9f60a5b7197de29e27e3085a938f63c684f46e0b4048d61f75bab78b",
-  "size": 5079325,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-193/fclaude-macos.zip",
+  "version": "2.1.332-194",
+  "sha256": "68eeb9db8613b1af2a4623ae56aab090e4e79a2ebb5b46c1012b73ddc71f3790",
+  "size": 5131025,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-194/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Ctrl+Enter while a shell command runs moves the command to the background instead of stopping it, as Claude Code does: the call answers at once, the queued messages reach the model with its result, and the model is told when the command ends."
+    "The plan dialog follows Claude Code: its choices take a mouse click, Esc shows \"Rejected Claude's plan:\" with the plan in a box, shift+tab under the words approves the plan and sends the words as the next message, and an approved plan is told to the model in the original's words.",
+    "A word between asterisks or underscores is drawn in italics, as Claude Code draws it."
   ]
 }
