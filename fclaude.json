@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-199",
-  "sha256": "8f55d09bca0218c9518836321487a0085235268e3e3f73b2f22c6c8b198d02f7",
-  "size": 5191271,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-199/fclaude-macos.zip",
+  "version": "2.1.332-200",
+  "sha256": "c09bac076577083e08570d202a354a5e80a113fcd4bf341c324b888ffa21751f",
+  "size": 5197383,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-200/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "MCP tools keep working after a move to a worktree (before: \"not available in this session\" for every MCP tool); /mcp → Reconnect reconnects the server in the session's own pool; a tool that is not available says why instead of \"do not call it again\"; the Claude in Chrome relay reconnects by itself after a loss."
+    "The header names your subscription again (\"Claude Max\") instead of \"Claude API\": the sign-in of build 196 dropped the plan's fields from the account record; they are kept now, and the plan is also read from the stored sign-in."
   ]
 }
