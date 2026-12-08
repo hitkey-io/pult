@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-200",
-  "sha256": "c09bac076577083e08570d202a354a5e80a113fcd4bf341c324b888ffa21751f",
-  "size": 5197383,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-200/fclaude-macos.zip",
+  "version": "2.1.332-201",
+  "sha256": "71996e8fd19e1635f6230c0e7d7f61a6d1cf79f60504ea15c6ed6771f5be8930",
+  "size": 5194886,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-201/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The header names your subscription again (\"Claude Max\") instead of \"Claude API\": the sign-in of build 196 dropped the plan's fields from the account record; they are kept now, and the plan is also read from the stored sign-in."
+    "The MCP tools of a session are reached and offered again after /cd, and in a session opened again whose tools work in another folder: a call could answer \"is not available in this session: the MCP servers of this folder were not started\" while the servers were connected, and /mcp → Reconnect did not help. A call now reaches a server by the tool's name, a request offers the tools of the session's folder, and /cd starts the new folder's servers at once."
   ]
 }
