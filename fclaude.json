@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-196",
-  "sha256": "8e55c48eb1945f8216019d466bc01d741a0004741d576570d7087397ba467778",
-  "size": 5175655,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-196/fclaude-macos.zip",
+  "version": "2.1.332-197",
+  "sha256": "0a012d8c75aae129e6dd06ce799807563fc604cc5f2fa644438621a02044576e",
+  "size": 5173721,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-197/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "/login and `fclaude login` now sign in the way Claude Code does, and the sign-in is kept where Claude Code keeps it: one sign-in for Claude Code, fclaude and Pult."
+    "A new session no longer hangs in \"Compacting conversation…\": it runs in the model's own window (1M) from the first request, and a conversation with nothing to summarise is not compacted."
   ]
 }
