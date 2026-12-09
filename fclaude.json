@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-202",
-  "sha256": "de33d41350e3afc3ba0a251023d2e42ada9e7695db26d08984539d64da46507f",
-  "size": 5201256,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-202/fclaude-macos.zip",
+  "version": "2.1.332-203",
+  "sha256": "118246b91df7e3eec7f203e93a568fcb49fea125b631cd79f80f78414f36e56d",
+  "size": 5216372,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-203/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Claude in Chrome with several browsers (two Chrome profiles with the extension): the model can list the connected browsers and choose one for the session with select_browser, as Claude Code does. Before, every call went to the paired browser or to the one that connected last, whichever profile that was. switch_browser (choosing from inside Chrome) is not built yet."
+    "/mcp shows a project's MCP servers when the .mcp.json lies above the session's folder (a session started in a sub-folder listed no Project MCPs and could not reconnect one). Each server's mark and tool count now come from the session's own connections, and a server that failed to connect is connected again by itself after half a minute — or at once when a call needs it — with the reason it failed."
   ]
 }
