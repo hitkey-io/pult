@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-203",
-  "sha256": "118246b91df7e3eec7f203e93a568fcb49fea125b631cd79f80f78414f36e56d",
-  "size": 5216372,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-203/fclaude-macos.zip",
+  "version": "2.1.332-204",
+  "sha256": "83779f91657e4fba9e4a3cd366c58293da38f4ebead84b625f43b9ffd9a2b66c",
+  "size": 5214235,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-204/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "/mcp shows a project's MCP servers when the .mcp.json lies above the session's folder (a session started in a sub-folder listed no Project MCPs and could not reconnect one). Each server's mark and tool count now come from the session's own connections, and a server that failed to connect is connected again by itself after half a minute — or at once when a call needs it — with the reason it failed."
+    "A skill or prompt command (/claude-in-chrome …, /review …, a skill of your own) is shown as the command line alone, as Claude Code shows it: before, the skill's whole text stood in the conversation as a second message. The skill's text still goes to the model, the way Claude Code sends it, and a UserPromptSubmit hook is told the command line."
   ]
 }
