@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-204",
-  "sha256": "83779f91657e4fba9e4a3cd366c58293da38f4ebead84b625f43b9ffd9a2b66c",
-  "size": 5214235,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-204/fclaude-macos.zip",
+  "version": "2.1.332-205",
+  "sha256": "98dbef2598aafcb998f1d6929edfe1047a6834c0d35db0fab56b49b9d6f432b5",
+  "size": 5225996,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-205/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "A skill or prompt command (/claude-in-chrome …, /review …, a skill of your own) is shown as the command line alone, as Claude Code shows it: before, the skill's whole text stood in the conversation as a second message. The skill's text still goes to the model, the way Claude Code sends it, and a UserPromptSubmit hook is told the command line."
+    "A paste queued while Claude works (a message with \"[Pasted text #N]\" sent during a turn) now reaches the model with the pasted text. Before, the model got only the placeholder and nothing of the text."
   ]
 }
