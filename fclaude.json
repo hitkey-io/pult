@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-205",
-  "sha256": "98dbef2598aafcb998f1d6929edfe1047a6834c0d35db0fab56b49b9d6f432b5",
-  "size": 5225996,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-205/fclaude-macos.zip",
+  "version": "2.1.332-206",
+  "sha256": "13c4f534d1e8014a1f05dd8d676d4c0182e44e36d6e2226659de3079f4566e10",
+  "size": 5226596,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-206/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "A paste queued while Claude works (a message with \"[Pasted text #N]\" sent during a turn) now reaches the model with the pasted text. Before, the model got only the placeholder and nothing of the text."
+    "/restart can be chosen in every session, also one started with an API key or a token (GLM, MiniMax): the row \"fclaude updated · /restart to apply\" named it, and there was nothing to run. /restart now starts again the program the session runs."
   ]
 }
