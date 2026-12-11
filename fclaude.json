@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-207",
-  "sha256": "fb07050021720340613bc181d68fa75d17296aa0ad005381367a57142ea40d1b",
-  "size": 5180923,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-207/fclaude-macos.zip",
+  "version": "2.1.332-208",
+  "sha256": "e642b790fdd4c1fa5c4fc86961ffa812a3bc09bdd622f61bc0722b9dab7f0b26",
+  "size": 5183750,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-208/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "A session started without --dangerously-skip-permissions is now asked about the MCP servers of the project's .mcp.json that were never approved, as Claude Code asks: use the server, use it and all future servers of the project, or continue without it. The answer is kept where Claude Code keeps it, and the servers connect after it. /mcp lists only the servers that may start."
+    "Automatic compaction works on a Claude account sign-in: the summary request was refused by the sign-in's gate, the compaction failed without a word and the session went on until its request no longer fit the window. A failed compaction is now said on the screen with its cause, and a refused summary request is asked again."
   ]
 }
