@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-209",
-  "sha256": "8052dd09e56956d409253a0c08ff66bc1f41783d2fbfe6016b1ff3a277e46539",
-  "size": 5243771,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-209/fclaude-macos.zip",
+  "version": "2.1.332-210",
+  "sha256": "89f504f88e6d62f5256f6b913ff06d426e03b522921f85e6cceb482a6048ef4f",
+  "size": 5277034,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-210/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Remote MCP servers that ask for a sign-in can now be signed in to from /mcp: Authenticate sends the browser to the server's authorization page, the server is connected when the sign-in is made, and the sign-in is kept with Claude Code's credentials so both programs share it. Re-authenticate and Clear authentication are there too. Checked against a stand-in OAuth server, not against a real one."
+    "MCP servers on the older HTTP with a stream of events (type sse) are connected, as Claude Code connects them. A server's prompts and resources are read when it connects: /mcp shows what it offers, and each prompt is a command of the / list, /<server>:<prompt> (MCP). Checked against a stand-in server, not against a real one."
   ]
 }
