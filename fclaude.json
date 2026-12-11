@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-210",
-  "sha256": "89f504f88e6d62f5256f6b913ff06d426e03b522921f85e6cceb482a6048ef4f",
-  "size": 5277034,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-210/fclaude-macos.zip",
+  "version": "2.1.332-211",
+  "sha256": "3636e0c83634bffbf1e95479cf5da1c0c8f6a8a371cee500ca6830d4c675ccbb",
+  "size": 5275029,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-211/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "MCP servers on the older HTTP with a stream of events (type sse) are connected, as Claude Code connects them. A server's prompts and resources are read when it connects: /mcp shows what it offers, and each prompt is a command of the / list, /<server>:<prompt> (MCP). Checked against a stand-in server, not against a real one."
+    "/mcp now lists the servers of the plugins enabled for the folder, as Claude Code does: a plugin the project's settings enable is connected and listed (with Authenticate when it needs a sign-in), and a plugin that only another project enables, or that an earlier list left behind, is no longer shown."
   ]
 }
