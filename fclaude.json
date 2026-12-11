@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-208",
-  "sha256": "e642b790fdd4c1fa5c4fc86961ffa812a3bc09bdd622f61bc0722b9dab7f0b26",
-  "size": 5183750,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-208/fclaude-macos.zip",
+  "version": "2.1.332-209",
+  "sha256": "8052dd09e56956d409253a0c08ff66bc1f41783d2fbfe6016b1ff3a277e46539",
+  "size": 5243771,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-209/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Automatic compaction works on a Claude account sign-in: the summary request was refused by the sign-in's gate, the compaction failed without a word and the session went on until its request no longer fit the window. A failed compaction is now said on the screen with its cause, and a refused summary request is asked again."
+    "Remote MCP servers that ask for a sign-in can now be signed in to from /mcp: Authenticate sends the browser to the server's authorization page, the server is connected when the sign-in is made, and the sign-in is kept with Claude Code's credentials so both programs share it. Re-authenticate and Clear authentication are there too. Checked against a stand-in OAuth server, not against a real one."
   ]
 }
