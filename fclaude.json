@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-211",
-  "sha256": "3636e0c83634bffbf1e95479cf5da1c0c8f6a8a371cee500ca6830d4c675ccbb",
-  "size": 5275029,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-211/fclaude-macos.zip",
+  "version": "2.1.332-212",
+  "sha256": "55d465e039ce3ee9450ad045222b867b9fe0c272291a0cd04d81893247ec5d7e",
+  "size": 5274685,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-212/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "/mcp now lists the servers of the plugins enabled for the folder, as Claude Code does: a plugin the project's settings enable is connected and listed (with Authenticate when it needs a sign-in), and a plugin that only another project enables, or that an earlier list left behind, is no longer shown."
+    "The sign-in of a remote MCP server that publishes no resource metadata (Atlassian's /v1/mcp: both well-known addresses answer 404, the refusal names no metadata) no longer fails with that 404: the server's own address is taken as the authorization server, as Claude Code takes it."
   ]
 }
