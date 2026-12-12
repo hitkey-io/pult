@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-212",
-  "sha256": "55d465e039ce3ee9450ad045222b867b9fe0c272291a0cd04d81893247ec5d7e",
-  "size": 5274685,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-212/fclaude-macos.zip",
+  "version": "2.1.332-213",
+  "sha256": "4bb716d3db8205935c5250bab4ebb2a78649ec5c6e479e44f8a725167e2b49ef",
+  "size": 5277776,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-213/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The sign-in of a remote MCP server that publishes no resource metadata (Atlassian's /v1/mcp: both well-known addresses answer 404, the refusal names no metadata) no longer fails with that 404: the server's own address is taken as the authorization server, as Claude Code takes it."
+    "/mcp keeps a server you disabled in this project: it stays in the list as disabled, and Enable connects it at once, as Claude Code does — before, it disappeared from the list and there was no way to enable it again. The list answers the arrow keys at once (a key took a quarter of a second with thirty servers), and the tool count of a row stands where Claude Code places it. A plugin's server disabled in this project is no longer started."
   ]
 }
