@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-213",
-  "sha256": "4bb716d3db8205935c5250bab4ebb2a78649ec5c6e479e44f8a725167e2b49ef",
-  "size": 5277776,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-213/fclaude-macos.zip",
+  "version": "2.1.332-214",
+  "sha256": "ccdcacb12d3c21326e9b9626470632b210c7ab7a31b23e970dd3fb6894f95c2b",
+  "size": 5277534,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-214/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "/mcp keeps a server you disabled in this project: it stays in the list as disabled, and Enable connects it at once, as Claude Code does — before, it disappeared from the list and there was no way to enable it again. The list answers the arrow keys at once (a key took a quarter of a second with thirty servers), and the tool count of a row stands where Claude Code places it. A plugin's server disabled in this project is no longer started."
+    "A message you queue while Claude works stands once in the conversation when it goes out as a new turn. Before, a message queued after an earlier one that had gone to the model inside the turn was written a second time under its own echo."
   ]
 }
