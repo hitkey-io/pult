@@ -1,10 +1,12 @@
 {
-  "version": "0.8.3",
-  "sha256": "e4817b2309f5210805a6fe40afb41ef09c19c83cd9838197e20182ab17d368da",
-  "size": 16745455,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.8.3/Pult-0.8.3.dmg",
+  "version": "0.8.4",
+  "sha256": "a74b54bda962eb43da28f79f5cf78cad2b0e5f74e58cbfd7e04231689aac5712",
+  "size": 16658207,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.8.4/Pult-0.8.4.dmg",
   "notes": [
-    "The session panel shows a subproject's neighbours as one row, \"Neighbours: 2 sessions · 1 working\"; hovering it shows who they are, what they do and which files they changed in the last two hours",
-    "The Documentation card lists the repositories under the mode first; the others are folded into \"Without the mode: N\", each with a quiet \"Switch on…\"; \"Add repository…\" is a + in the card's header"
+    "Pult looks after its sessions' memory: idle sessions and everything they started run in the background, while the open project and sessions at work keep their priority; only Pult's own sessions are touched",
+    "When memory runs out, the largest idle session is paused — the conversation is kept and Continue picks it up; never the open project, a session at work or a project marked important",
+    "Settings → Memory: switch it on or off, choose the threshold, pause when short, empty caches when the disk is nearly full; the session panel shows each session's memory",
+    "A session no longer stops taking input after a pult command run inside it: the shell Pult reads the environment from no longer takes the session's terminal"
   ]
 }
