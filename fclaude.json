@@ -1,10 +1,12 @@
 {
-  "version": "2.1.332-214",
-  "sha256": "ccdcacb12d3c21326e9b9626470632b210c7ab7a31b23e970dd3fb6894f95c2b",
-  "size": 5277534,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-214/fclaude-macos.zip",
+  "version": "2.1.332-215",
+  "sha256": "3e21d07391a3a9390b5a9356a293549a22ec55bc24ccb3f8e56ea39d6a3c2e5c",
+  "size": 5297703,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-215/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "A message you queue while Claude works stands once in the conversation when it goes out as a new turn. Before, a message queued after an earlier one that had gone to the model inside the turn was written a second time under its own echo."
+    "Ctrl+Enter while a call to an MCP server runs does not cancel it: the call goes on in the background, as Claude Code does, and the model is told when it ends. TaskStop and /tasks see and stop any background work — commands and calls alike.",
+    "Leaving the session asks first while background work runs, and the work stops with the session: nothing is left running behind.",
+    "A turn no longer stops after a hundred steps; only --max-turns sets a limit."
   ]
 }
