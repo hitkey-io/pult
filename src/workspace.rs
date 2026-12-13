@@ -34,7 +34,7 @@ use gpui_kit::{
 
 use crate::actions::{
     AddFolders, AllSessions, SortSessions, ClearTerminal, CloneSubproject, CopyPath, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
-    RemoveProject, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseGlm, UseMinimax, ZoomIn,
+    RemoveProject, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleImportant, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseGlm, UseMinimax, ZoomIn,
     ZoomOut, ZoomReset,
 };
 use gpui_kit::assets::IconName as AssetIcon;
@@ -45,6 +45,7 @@ use crate::dialogs::{self, PaletteAction};
 use crate::migrate::{self, Move};
 
 mod docs_card;
+mod memory_watch;
 mod sorting;
 pub(crate) use sorting::{day_month, trash_label};
 use crate::projects::{Project, ProjectStore, ThemePref, display_path, key_for, split_key};
@@ -106,6 +107,8 @@ enum FellBack {
 pub struct Workspace {
     /// The documentation mode cards (`workspace/docs_card.rs`).
     docs: docs_card::DocsState,
+    /// Priority and memory of the sessions Pult runs (`memory_watch.rs`).
+    memwatch: memory_watch::MemoryWatch,
     /// Sessions without a project, and sessions being taken from another window (`workspace/sorting.rs`).
     sorting: sorting::SortState,
     store: ProjectStore,
@@ -314,6 +317,7 @@ impl Workspace {
             to_start: Default::default(),
             continue_turn: HashMap::new(),
             docs: Default::default(),
+            memwatch: Default::default(),
             sorting: Default::default(),
             quitting: false,
             moving_in: false,
@@ -405,6 +409,14 @@ impl Workspace {
             // The launch selection is not the user opening a subproject: a folded project stays folded.
             this.reveal = None;
         }
+        // Every ten seconds: the priority and memory of the sessions Pult runs (`memory_watch.rs`).
+        cx.spawn_in(window, async move |this, cx| loop {
+            cx.background_executor().timer(memory_watch::TICK).await;
+            if this.update_in(cx, |this, window, cx| this.memory_tick(window, cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
         // Polls run in the background only — the window never waits for them. Every second the live registry is read
         // from files (which sessions run and what they do); every `FULL` (less often when memory is short) the slower
         // work runs too; never two at once.
@@ -1955,6 +1967,7 @@ impl Workspace {
     /// other computers. Resolves once they have exited (at most a few seconds).
     pub(crate) fn shutdown(&mut self, cx: &mut Context<Self>) -> gpui_kit::Task<()> {
         self.record_runs();
+        self.memory_release();
         self.quitting = true;
         // Each running session: its project, process, and folder with conversation (for the release marks).
         type Closing = (String, u32, Option<(PathBuf, String)>);
@@ -2433,6 +2446,16 @@ impl Workspace {
             Some(_) => (t("workspace.pause"), !busy),
             None => (t("workspace.pause"), false),
         }
+    }
+
+    /// "Important project": its session is never sent to the background or paused for memory.
+    fn toggle_important(&mut self, _: &ToggleImportant, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        let now = !self.store.is_important(&id);
+        self.store.set_important(&id, now);
+        cx.notify();
     }
 
     fn toggle_pause(&mut self, _: &TogglePause, window: &mut Window, cx: &mut Context<Self>) {
@@ -3879,6 +3902,7 @@ impl Workspace {
                 let (pause, can_pause) = self.pause_command(project);
                 let can_restart = self.can_restart(project);
                 let switch = if project.session().is_some() { t("common.change_session") } else { t("workspace.choose_session") };
+                let important = self.store.is_important(&id);
                 move |menu, window, cx| {
                     let (workspace, id) = (workspace.clone(), id.clone());
                     window.defer(cx, move |window, cx| {
@@ -3887,6 +3911,7 @@ impl Workspace {
                     menu.menu_with_disabled(pause, Box::new(TogglePause), !can_pause)
                         .menu_with_disabled(t("common.restart_session"), Box::new(RestartSession), !can_restart)
                         .menu_with_disabled(switch, Box::new(SwitchSession), missing)
+                        .menu_with_check(t("memory.important"), important, Box::new(ToggleImportant))
                         .separator()
                         .menu(t("common.copy_path"), Box::new(CopyPath))
                         .menu_with_disabled(t("common.show_in_finder"), Box::new(RevealInFinder), missing)
@@ -4959,6 +4984,9 @@ impl Workspace {
                             .child(div().flex_1().min_w_0().child(self.render_models_row(project, paused, remote, starting, cx))),
                     )
                     .child(row(t("workspace.process_row"), div().child(process).into_any_element()))
+                    .when_some(self.memory_row(&id), |this, text| {
+                        this.child(row(t("memory.row"), div().child(SharedString::from(text)).into_any_element()))
+                    })
                     // Every start goes without permission prompts (the owner's decision): nothing to switch.
                     .child(row(t("workspace.permissions"), div().child(t("workspace.no_prompts")).into_any_element()))
                     .child({
@@ -5608,6 +5636,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::all_sessions))
             .on_action(cx.listener(Self::sort_sessions_action))
             .on_action(cx.listener(Self::toggle_pause))
+            .on_action(cx.listener(Self::toggle_important))
             .on_action(cx.listener(Self::restart_current))
             .on_action(cx.listener(Self::pause_others))
             .on_action(cx.listener(Self::switch_session))

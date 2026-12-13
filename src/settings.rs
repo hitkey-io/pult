@@ -1768,6 +1768,53 @@ impl SettingsView {
 }
 
 /// A web page named on its own line under a text: the kit's link — reachable with Tab, opened with Enter or Space.
+/// Settings → Memory: how Pult keeps its sessions from eating each other's memory (`memory.rs`).
+fn memory_page() -> SettingPage {
+    use crate::memory;
+    let change = |edit: fn(&mut memory::Settings, bool)| {
+        move |on: bool, _: &mut gpui_kit::App| {
+            let mut settings = memory::settings();
+            edit(&mut settings, on);
+            let _ = memory::save_settings(&settings);
+        }
+    };
+    SettingPage::new(t("memory.page")).icon(Icon::new(AssetIcon::Gauge)).group(
+        SettingGroup::new()
+            .item(
+                SettingItem::new(t("memory.enabled"), SettingField::switch(|_| memory::settings().enabled, change(|s, on| s.enabled = on)))
+                    .description(t("memory.enabled_hint")),
+            )
+            .item(
+                SettingItem::new(
+                    t("memory.pause_when_short"),
+                    SettingField::switch(|_| memory::settings().pause_when_short, change(|s, on| s.pause_when_short = on)),
+                )
+                .description(t("memory.pause_when_short_hint")),
+            )
+            .item(
+                SettingItem::new(
+                    t("memory.threshold"),
+                    SettingField::dropdown(
+                        [5u32, 10, 15, 20].iter().map(|n| (n.to_string().into(), format!("{n} %").into())).collect(),
+                        |_| ((memory::free_threshold() * 100.0).round() as u32).to_string().into(),
+                        |value: SharedString, _| {
+                            if let Ok(n) = value.parse::<f64>() {
+                                let mut settings = memory::settings();
+                                settings.free_below = n / 100.0;
+                                let _ = memory::save_settings(&settings);
+                            }
+                        },
+                    ),
+                )
+                .description(t("memory.threshold_hint")),
+            )
+            .item(
+                SettingItem::new(t("memory.clean_caches"), SettingField::switch(|_| memory::settings().clean_caches, change(|s, on| s.clean_caches = on)))
+                    .description(t("memory.clean_caches_hint")),
+            ),
+    )
+}
+
 fn plan_page(id: &'static str, label: &'static str, url: &'static str) -> impl IntoElement {
     h_flex().child(Button::new(id).link().label(label).on_click(move |_, _, cx| cx.open_url(url)))
 }
@@ -2038,7 +2085,7 @@ fn start_page(requested: Option<usize>) -> SelectIndex {
 
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pages = [self.general(cx), self.models_page(cx), self.languages_page(cx), self.folders(), self.sync_page(cx), self.fclaude_page(cx)];
+        let pages = [self.general(cx), self.models_page(cx), self.languages_page(cx), self.folders(), self.sync_page(cx), self.fclaude_page(cx), memory_page()];
         v_flex()
             .size_full()
             .bg(cx.theme().background)

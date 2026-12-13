@@ -364,6 +364,10 @@ struct SavedState {
     /// Projects whose subprojects are folded in the sidebar (this computer only).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     collapsed: BTreeSet<String>,
+    /// Projects marked important (keys): their sessions are never sent to the background or paused for memory
+    /// (this computer only).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    important: BTreeSet<String>,
 }
 
 /// Folder name from the project name: spaces become "_", as the "New project" window shows.
@@ -395,6 +399,7 @@ pub struct ProjectStore {
     entries: Vec<Entry>,
     removed: BTreeMap<String, u64>,
     collapsed: BTreeSet<String>,
+    important: BTreeSet<String>,
     last_selected: Option<String>,
     terminal_font_size: Option<f32>,
     terminal_theme: crate::terminal::profile::Theme,
@@ -446,6 +451,7 @@ impl ProjectStore {
             entries,
             removed: saved.removed,
             collapsed: saved.collapsed,
+            important: saved.important,
             last_selected: saved.last_selected,
             terminal_font_size: saved.terminal_font_size,
             terminal_theme: saved.terminal_theme,
@@ -594,6 +600,18 @@ impl ProjectStore {
     }
 
     /// Whether the project's subprojects are folded in the sidebar.
+    /// Whether the project (its key) is marked important: never sent to the background or paused for memory.
+    pub fn is_important(&self, id: &str) -> bool {
+        self.important.contains(id)
+    }
+
+    pub fn set_important(&mut self, id: &str, important: bool) {
+        let changed = if important { self.important.insert(id.to_string()) } else { self.important.remove(id) };
+        if changed {
+            self.save();
+        }
+    }
+
     pub fn is_collapsed(&self, folder: &str) -> bool {
         self.collapsed.contains(folder)
     }
@@ -1177,6 +1195,7 @@ impl ProjectStore {
             terminal_theme: self.terminal_theme,
             removed: self.removed.clone(),
             collapsed: self.collapsed.clone(),
+            important: self.important.clone(),
             last_selected: self.last_selected.clone(),
         };
         if let Ok(text) = serde_json::to_string_pretty(&state) {
@@ -1218,6 +1237,7 @@ mod tests {
             entries,
             removed: removed.iter().map(|(name, at)| (name.to_string(), *at)).collect(),
             collapsed: BTreeSet::new(),
+            important: BTreeSet::new(),
             last_selected: None,
             terminal_font_size: None,
             terminal_theme: Default::default(),

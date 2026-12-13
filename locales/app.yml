@@ -2869,3 +2869,52 @@ triage:
   failed_stuck:
     en: "It didn’t close even when forced. Close it there yourself and try again."
     ru: "Она не закрылась даже принудительно. Закройте её там сами и повторите."
+memory:
+  paused_for_memory:
+    en: "Paused “%{name}”: memory was running out (it took %{size}). Continue picks it up where it was."
+    ru: "Поставил «%{name}» на паузу: память кончалась (занимал %{size}). «Продолжить» поднимет с того же места."
+  row:
+    en: "Memory"
+    ru: "Память"
+  priority_normal:
+    en: "normal priority"
+    ru: "обычный приоритет"
+  priority_background:
+    en: "in the background"
+    ru: "в фоне"
+  priority_important:
+    en: "important"
+    ru: "важный"
+  important:
+    en: "Important project"
+    ru: "Важный проект"
+  page:
+    en: "Memory"
+    ru: "Память"
+  enabled:
+    en: "Look after the sessions’ memory"
+    ru: "Следить за памятью сессий"
+  enabled_hint:
+    en: "Idle sessions and everything they started run in the background; the open project and sessions at work keep their priority. Only Pult’s own sessions are touched."
+    ru: "Простаивающие сессии и всё, что они запустили, работают в фоне; открытый проект и работающие сессии сохраняют приоритет. Пульт трогает только свои сессии."
+  pause_when_short:
+    en: "Pause a session when memory runs out"
+    ru: "Ставить сессию на паузу, когда кончается память"
+  pause_when_short_hint:
+    en: "The largest idle session is paused; the conversation is kept. Never the open project, a session at work or an important project."
+    ru: "На паузу уходит самая большая простаивающая сессия, переписка сохраняется. Никогда — открытый проект, работающая сессия или важный проект."
+  threshold:
+    en: "Memory runs out below"
+    ru: "Память кончается, когда свободно меньше"
+  threshold_hint:
+    en: "Free memory as macOS counts it, lasting 30 seconds; or critical pressure."
+    ru: "Свободная память, как её считает macOS, 30 секунд подряд; или критическое давление."
+  clean_caches:
+    en: "Empty caches when the disk is nearly full"
+    ru: "Чистить кэши, когда почти кончился диск"
+  clean_caches_hint:
+    en: "Under 15 GB free: build and package caches in your home folder (Go, Homebrew, Xcode, npm, pip, uv)."
+    ru: "Меньше 15 ГБ свободно: кэши сборок и пакетов в домашней папке (Go, Homebrew, Xcode, npm, pip, uv)."
+  cleaned:
+    en: "The disk was nearly full: emptied caches, %{size} freed."
+    ru: "Диск почти кончился: почистил кэши, освобождено %{size}."

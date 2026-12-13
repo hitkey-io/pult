@@ -15,6 +15,7 @@ mod exit;
 mod fclaude;
 mod journal;
 mod lsp;
+mod memory;
 mod migrate;
 mod privacy;
 mod models;
@@ -48,6 +49,7 @@ mod actions {
             NewSubproject,
             CloneSubproject,
             TogglePause,
+            ToggleImportant,
             RestartSession,
             PauseOthers,
             SwitchSession,
@@ -93,7 +95,7 @@ use gpui_kit::component::{
 };
 // Icons beyond GPUI Kit's standard set (sections of the "Connected to Claude" panel).
 gpui_kit::assets::icon_assets!(ExtraIcons, [
-    Puzzle, Sparkles, ScrollText, FolderPlus, MessageSquare, Settings, Folder, SlidersHorizontal, Check, Circle, Minus, RefreshCw, Server, TriangleAlert, Download, Laptop, Lightbulb, FlaskConical, MessagesSquare, AppWindow, Inbox, Brush, Trash, ChevronLeft
+    Puzzle, Sparkles, ScrollText, FolderPlus, MessageSquare, Settings, Folder, SlidersHorizontal, Check, Circle, Minus, RefreshCw, Server, TriangleAlert, Download, Laptop, Lightbulb, FlaskConical, MessagesSquare, AppWindow, Inbox, Brush, Trash, ChevronLeft, Gauge
 ]);
 
 /// Standard component icons plus ours.
