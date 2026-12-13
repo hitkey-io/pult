@@ -463,12 +463,28 @@ fn login_env() -> Option<LoginEnv> {
         .arg("-lic")
         .arg(format!("printf '\\n{ENV_MARKER}\\0%s\\0' \"${{commands[claude]:-$HOME/.local/bin/claude}}\"; env -0"))
         .stdin(Stdio::null());
+    detach_from_terminal(&mut command);
     let output = output_within(&mut command, Duration::from_secs(20)).ok()?;
     let env = parse_login_env(&output.stdout)?;
     if let Ok(mut cache) = CACHE.lock() {
         *cache = Some((Instant::now(), env.clone()));
     }
     Some(env)
+}
+
+/// Start `command` in a session of its own, with no controlling terminal. An interactive shell (`zsh -i`) started
+/// from inside a terminal — `pult …` run by a session's command, a hook — takes that terminal's foreground and
+/// doesn't give it back; the session it belongs to then can't read its own terminal and stops taking input
+/// (12.12.2026: `tpgid` pointed at a group that was gone). With its own session the shell has no terminal to take.
+fn detach_from_terminal(command: &mut Command) {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: `setsid` is async-signal-safe and touches only the child between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
 }
 
 const ENV_MARKER: &str = "@@PULT-ENV@@";
@@ -1064,6 +1080,22 @@ mod name_tests {
 #[cfg(test)]
 mod activity_tests {
     use super::*;
+
+    /// The login shell must not take the terminal of whoever started Pult: run as a child of a process that owns a
+    /// terminal, killed half-way (as a timeout does), it leaves that terminal's foreground with its owner.
+    #[test]
+    fn the_login_shell_leaves_the_terminal_alone() {
+        let mut command = Command::new("/bin/zsh");
+        command.arg("-lic").arg("sleep 30").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        detach_from_terminal(&mut command);
+        let mut child = command.spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        // A child in a session of its own: its session id is its pid, so it can't hold our terminal.
+        let sid = unsafe { libc::getsid(child.id() as libc::pid_t) };
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(sid, child.id() as libc::pid_t);
+    }
 
     #[test]
     fn login_env_is_read_from_one_shell() {
