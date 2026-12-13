@@ -1,0 +1,4 @@
+Pult looks after its sessions' memory: idle sessions and everything they started run in the background, while the open project and sessions at work keep their priority; only Pult's own sessions are touched
+When memory runs out, the largest idle session is paused — the conversation is kept and Continue picks it up; never the open project, a session at work or a project marked important
+Settings → Memory: switch it on or off, choose the threshold, pause when short, empty caches when the disk is nearly full; the session panel shows each session's memory
+A session no longer stops taking input after a pult command run inside it: the shell Pult reads the environment from no longer takes the session's terminal
