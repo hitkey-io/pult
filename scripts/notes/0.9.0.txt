@@ -1,0 +1,4 @@
+A project can live in any folder: Add folders has "Other folder…", and "Locate folder…" takes a folder anywhere on the computer; Pult only remembers where it is, nothing is moved
+A project outside the main folder stays on this computer; projects in the main folder sync as before
+A project from another computer whose folder isn't here is no longer given an empty folder: it asks — "Create in the main folder" or "Locate folder…"
+"Rename in Pult…" gives a project its own name in Pult; the folder and its sessions stay as they are, and the name goes to your other computers
