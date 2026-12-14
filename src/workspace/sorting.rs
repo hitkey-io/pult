@@ -92,7 +92,7 @@ impl Workspace {
             let split = self.projects.iter().any(|other| other.folder() == project.folder() && other.sub().is_some());
             known.folders.push(triage::Folder {
                 key: (!split).then(|| project.id().to_string()),
-                name: project.folder().to_string(),
+                name: project.label().to_string(),
                 path: project.path().to_path_buf(),
             });
         }

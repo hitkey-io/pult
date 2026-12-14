@@ -37,6 +37,7 @@ pub enum PaletteAction {
     PauseOthers,
     Settings,
     RenameProject,
+    RenameInPult,
     SplitProject,
     NewSubproject,
     CloneSubproject,
@@ -57,8 +58,10 @@ pub struct CurrentCommands {
     pub pause: Option<String>,
     /// "Restart “X”" when the session can be restarted.
     pub restart: Option<String>,
-    /// "Rename “X”…".
+    /// "Rename folder “X”…".
     pub rename: Option<String>,
+    /// "Rename “X” in Pult…".
+    pub rename_in_pult: Option<String>,
     /// "Split “X” into subprojects…" for an ordinary project, "New subproject in “X”…" for a subproject.
     pub subproject: Option<(String, PaletteAction)>,
     /// "Clone “X”…" for a subproject whose conversation can be copied.
@@ -117,6 +120,9 @@ pub fn open_palette(
         }
     }
     commands.push((t("models.cmd_settings"), "", PaletteAction::ModelsSettings));
+    if let Some(label) = current.rename_in_pult {
+        commands.push((&*label.leak(), "", PaletteAction::RenameInPult));
+    }
     if !rename_label.is_empty() {
         commands.push((rename_label, "", PaletteAction::RenameProject));
     }
@@ -719,11 +725,60 @@ pub fn open_about(workspace: WeakEntity<Workspace>, id: String, title: String, c
     });
 }
 
+/// "Rename in Pult…": the project's name in Pult; the folder isn't touched. Empty field — the folder's name.
+pub fn open_label(workspace: WeakEntity<Workspace>, id: String, current: String, folder: String, path: String, window: &mut Window, cx: &mut App) {
+    let input = cx.new(|cx| {
+        let mut state = InputState::new(window, cx).placeholder(folder.clone());
+        state.set_value(current, window, cx);
+        state
+    });
+    let focus_once = std::cell::Cell::new(true);
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if focus_once.replace(false) {
+            input.focus_handle(cx).focus(window, cx);
+            input.update(cx, |state, cx| state.select_all(window, cx));
+        }
+        let input_for_ok = input.clone();
+        let (workspace, id) = (workspace.clone(), id.clone());
+        let header = v_flex()
+            .gap_2()
+            .child(div().text_base().font_semibold().child(t("dialogs.label_title")))
+            .child(div().text_color(cx.theme().muted_foreground).child(tr!("dialogs.label_description", path = path.clone())));
+        dialog
+            .w(px(420.))
+            .close_button(false)
+            .child(
+                v_flex()
+                    .gap_4()
+                    .on_action(|_: &InputEscape, window, cx| window.close_dialog(cx))
+                    .child(header)
+                    .child(v_flex().gap_2().child(div().child(t("dialogs.label_field"))).child(Input::new(&input)))
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(div().flex_none().child(
+                                DialogClose::new().child(Button::new("label-cancel").outline().label(t("common.cancel"))),
+                            ))
+                            .child(div().flex_none().child(
+                                DialogAction::new().child(Button::new("label-save").primary().label(t("dialogs.save"))),
+                            )),
+                    ),
+            )
+            .on_ok(move |_, _, cx| {
+                let text = input_for_ok.read(cx).value().to_string();
+                let _ = workspace.update(cx, |this, cx| this.set_label(&id, &text, cx));
+                true
+            })
+    });
+}
+
 /// The "Add folders" window: folders of the main folder that aren't in Pult yet, with checkboxes.
 struct AddFoldersList {
     /// The folder and how many Claude sessions it has.
     candidates: Vec<(PathBuf, usize)>,
     selected: BTreeSet<usize>,
+    workspace: WeakEntity<Workspace>,
 }
 
 impl AddFoldersList {
@@ -792,8 +847,16 @@ impl Render for AddFoldersList {
             )
             .child(
                 h_flex()
-                    .justify_end()
                     .gap_2()
+                    .child({
+                        // Any folder on the computer, not only the main folder's: Finder's chooser.
+                        let workspace = self.workspace.clone();
+                        Button::new("add-folders-other").ghost().label(t("dialogs.other_folder")).on_click(move |_, window, cx| {
+                            window.close_dialog(cx);
+                            let _ = workspace.update(cx, |this, cx| this.add_other_folders(window, cx));
+                        })
+                    })
+                    .child(div().flex_1())
                     .child(div().flex_none().child(
                         DialogClose::new().child(Button::new("add-folders-cancel").outline().label(t("common.cancel"))),
                     ))
@@ -816,7 +879,7 @@ pub fn open_add_folders(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let list = cx.new(|_| AddFoldersList { candidates, selected: BTreeSet::new() });
+    let list = cx.new(|_| AddFoldersList { candidates, selected: BTreeSet::new(), workspace: workspace.clone() });
     window.open_dialog(cx, move |dialog, _, cx| {
         let (list_for_ok, workspace) = (list.clone(), workspace.clone());
         dialog

@@ -56,6 +56,17 @@ struct Entry {
     provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provider_at: Option<u64>,
+    /// The project came from another computer and its folder isn't here: Pult asks where it lies (or creates
+    /// it in the main folder on the user's word) instead of making an empty folder by itself. This computer only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unplaced: bool,
+    /// What the project is called in Pult, when it differs from its folder's name ("Rename in Pult…"); the folder
+    /// isn't touched. Kept on every entry of the folder (subprojects share it). Shared between computers, the later
+    /// change wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label_at: Option<u64>,
 }
 
 /// The key of an entry in Pult and in the shared snapshot: the folder name, or `folder/subproject`. A folder
@@ -98,6 +109,15 @@ pub struct SharedProject {
     pub provider: Option<String>,
     #[serde(default)]
     pub provider_at: u64,
+    /// What the project is called in Pult when not its folder's name; `None` with `label_at` — the name was reset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub label_at: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// This computer's shared projects snapshot: project folder name → project and its session, plus removed
@@ -139,6 +159,8 @@ pub fn shared_projects(state_file: &Path) -> Option<SharedProjects> {
                 about_at: entry.about_at.unwrap_or(0),
                 provider: entry.provider,
                 provider_at: entry.provider_at.unwrap_or(0),
+                label: entry.label,
+                label_at: entry.label_at.unwrap_or(0),
             };
             (key, shared)
         })
@@ -195,6 +217,9 @@ pub fn one_line(text: &str) -> String {
 }
 
 /// The "what it does" line: one clean line, limited in length.
+/// The longest name a project can be given in Pult.
+const LABEL_MAX: usize = 80;
+
 pub fn clean_about(text: &str) -> String {
     one_line(text).chars().take(ABOUT_MAX).collect()
 }
@@ -248,9 +273,17 @@ pub struct Project {
     previous: Vec<PreviousSession>,
     about: String,
     provider: Option<String>,
+    unplaced: bool,
+    /// The project's name in Pult: its own name if given, else the folder's name.
+    label: String,
 }
 
 impl Project {
+    /// Came from another computer, and where it lies here hasn't been said yet.
+    pub fn unplaced(&self) -> bool {
+        self.unplaced
+    }
+
     /// The models chosen for this project (`claude` / `glm` / `minimax`); `None` — Pult's default.
     pub fn provider(&self) -> Option<&str> {
         self.provider.as_deref()
@@ -266,10 +299,17 @@ impl Project {
         &self.id
     }
 
-    /// What the row is called: the subproject name, or the folder name for an ordinary project.
+    /// What the row is called: the subproject name, or the project's name for an ordinary project.
     pub fn name(&self) -> &str {
-        self.sub.as_deref().unwrap_or(&self.folder)
+        self.sub.as_deref().unwrap_or(&self.label)
     }
+
+    /// The project's name in Pult (for a subproject — of the project it belongs to): the name given with
+    /// "Rename in Pult…", otherwise the folder's name.
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
 
     /// The project folder name.
     pub fn folder(&self) -> &str {
@@ -281,11 +321,11 @@ impl Project {
         self.sub.as_deref()
     }
 
-    /// The full title: `MAPLE › Finance` for a subproject, the folder name otherwise.
+    /// The full title: `MAPLE › Finance` for a subproject, the project's name otherwise.
     pub fn title(&self) -> String {
         match &self.sub {
-            Some(sub) => format!("{} › {sub}", self.folder),
-            None => self.folder.clone(),
+            Some(sub) => format!("{} › {sub}", self.label),
+            None => self.label.clone(),
         }
     }
 
@@ -425,7 +465,11 @@ pub fn saved_window_frame() -> Option<WindowFrame> {
 
 impl ProjectStore {
     pub fn load() -> Self {
-        let state_file = dirs::data_dir().map(|dir| dir.join("pult").join("state.json"));
+        Self::load_from(dirs::data_dir().map(|dir| dir.join("pult").join("state.json")))
+    }
+
+    /// The store kept in `state_file` (`load` reads Pult's own; tests read a copy).
+    pub fn load_from(state_file: Option<PathBuf>) -> Self {
         let text = state_file.as_ref().and_then(|file| fs::read_to_string(file).ok());
         let fresh = text.is_none();
         let saved = text.and_then(|text| serde_json::from_str::<SavedState>(&text).ok()).unwrap_or_default();
@@ -439,7 +483,7 @@ impl ProjectStore {
             None => folders_in(&root)
                 .into_iter()
                 .filter(|path| !saved.hidden.contains(&folder_of(path)))
-                .map(|path| Entry { path, session: None, previous: Vec::new(), pinned_at: None, added_at: None, sub: None, about: None, about_at: None, provider: None, provider_at: None })
+                .map(|path| Entry { path, session: None, previous: Vec::new(), pinned_at: None, added_at: None, sub: None, about: None, about_at: None, provider: None, provider_at: None, unplaced: false, label: None, label_at: None })
                 .collect(),
         };
         // Projects made from sessions may lie anywhere: only one inside the default folder says it was chosen.
@@ -520,9 +564,12 @@ impl ProjectStore {
                 previous: entry.previous.clone(),
                 about: entry.about.clone().unwrap_or_default(),
                 provider: entry.provider.clone(),
+                unplaced: entry.unplaced && !entry.path.exists(),
+                label: entry.label.clone().unwrap_or_else(|| folder_of(&entry.path)),
             })
             .collect();
-        projects.sort_by_key(|project| (project.folder.to_lowercase(), project.folder.clone(), project.sub.is_some()));
+        // By name, the folder breaking ties: the subprojects of a folder stay together after it.
+        projects.sort_by_key(|project| (project.label.to_lowercase(), project.folder.clone(), project.sub.is_some()));
         projects
     }
 
@@ -567,6 +614,26 @@ impl ProjectStore {
         entry.about = (!about.is_empty()).then_some(about);
         entry.about_at = Some(unix_now());
         self.save();
+    }
+
+    /// "Rename in Pult…": the project's name in Pult, the folder stays as it is. Empty or the folder's own name — back
+    /// to the folder's name. All entries of the folder get it (a split project is one project). Shared: the later wins.
+    pub fn set_label(&mut self, id: &str, name: &str) {
+        let folder = split_key(id).0.to_string();
+        let name = one_line(name).chars().take(LABEL_MAX).collect::<String>();
+        let label = (!name.is_empty() && name != folder).then_some(name);
+        let now = unix_now();
+        let mut changed = false;
+        for entry in self.entries.iter_mut().filter(|entry| folder_of(&entry.path) == folder) {
+            if entry.label != label {
+                entry.label = label.clone();
+                entry.label_at = Some(now);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save();
+        }
     }
 
     /// Choose the models of a project (`claude` / `glm` / `minimax`). Other computers take the later choice.
@@ -643,7 +710,7 @@ impl ProjectStore {
         let path = self.entries[index].path.clone();
         self.entries[index].sub = Some(first.clone());
         self.entries[index].added_at = Some(now);
-        self.entries.insert(index + 1, Entry { path, session: None, previous: Vec::new(), pinned_at: None, added_at: Some(now), sub: Some(second.clone()), about: None, about_at: None, provider: None, provider_at: None });
+        self.entries.insert(index + 1, Entry { path, session: None, previous: Vec::new(), pinned_at: None, added_at: Some(now), sub: Some(second.clone()), about: None, about_at: None, provider: None, provider_at: None, unplaced: false, label: None, label_at: None });
         self.removed.insert(folder.clone(), now);
         let kept = key_for(&folder, Some(&first));
         self.removed.remove(&kept);
@@ -666,7 +733,7 @@ impl ProjectStore {
             return Err(t("projects.project_not_found").into());
         };
         let path = self.entries[last].path.clone();
-        self.entries.insert(last + 1, Entry { path, session: None, previous: Vec::new(), pinned_at: None, added_at: Some(unix_now()), sub: Some(name.clone()), about: None, about_at: None, provider: None, provider_at: None });
+        self.entries.insert(last + 1, Entry { path, session: None, previous: Vec::new(), pinned_at: None, added_at: Some(unix_now()), sub: Some(name.clone()), about: None, about_at: None, provider: None, provider_at: None, unplaced: false, label: None, label_at: None });
         let key = key_for(folder, Some(&name));
         self.removed.remove(&key);
         self.save();
@@ -704,20 +771,24 @@ impl ProjectStore {
         self.save();
     }
 
-    /// Add folders. A folder with the same name as one already in Pult is skipped.
+    /// Add folders, wherever they lie on the computer. A folder with the same name as one already in Pult is
+    /// skipped (the project key is the folder's name). Only a folder directly in the main folder makes the main
+    /// folder count as chosen: a project elsewhere doesn't decide where new projects go.
     pub fn add(&mut self, paths: &[PathBuf]) -> Vec<String> {
         let mut added = Vec::new();
+        let mut in_root = false;
         for path in paths {
             let name = folder_of(path);
-            if path.is_dir() && self.in_root(path) && !self.has_folder(&name) {
+            if path.is_dir() && !self.has_folder(&name) {
+                in_root |= self.in_root(path);
                 let now = unix_now();
-                self.entries.push(Entry { path: path.clone(), session: None, previous: Vec::new(), pinned_at: None, added_at: Some(now), sub: None, about: None, about_at: None, provider: None, provider_at: None });
+                self.entries.push(Entry { path: path.clone(), session: None, previous: Vec::new(), pinned_at: None, added_at: Some(now), sub: None, about: None, about_at: None, provider: None, provider_at: None, unplaced: false, label: None, label_at: None });
                 self.removed.remove(&name);
                 added.push(name);
             }
         }
         if !added.is_empty() {
-            self.root_chosen = true;
+            self.root_chosen |= in_root;
             self.save();
         }
         added
@@ -737,7 +808,7 @@ impl ProjectStore {
             return Err(tr!("projects.project_name_is_already_in", name = name));
         }
         let now = unix_now();
-        self.entries.push(Entry { path: path.to_path_buf(), session: None, previous: Vec::new(), pinned_at: None, added_at: Some(now), sub: None, about: None, about_at: None, provider: None, provider_at: None });
+        self.entries.push(Entry { path: path.to_path_buf(), session: None, previous: Vec::new(), pinned_at: None, added_at: Some(now), sub: None, about: None, about_at: None, provider: None, provider_at: None, unplaced: false, label: None, label_at: None });
         self.removed.remove(&name);
         self.save();
         Ok(name)
@@ -778,11 +849,16 @@ impl ProjectStore {
     /// then the name of that last subproject is returned.
     pub fn remove(&mut self, id: &str) -> Option<String> {
         let before = self.entries.len();
+        // A project outside the main folder is this computer's own (other computers never see it): its removal is
+        // not shared, or a project of the same name in another computer's main folder would go too.
+        let shared = self.entries.iter().any(|entry| key_of(entry) == id && self.in_root(&entry.path));
         self.entries.retain(|entry| key_of(entry) != id);
         if self.entries.len() == before {
             return None;
         }
-        self.removed.insert(id.to_string(), unix_now());
+        if shared {
+            self.removed.insert(id.to_string(), unix_now());
+        }
         let (folder, sub) = split_key(id);
         let merged = if sub.is_some() { self.merge_single(folder) } else { None };
         if !self.entries.iter().any(|entry| folder_of(&entry.path) == folder && entry.sub.is_some()) {
@@ -855,25 +931,23 @@ impl ProjectStore {
         self.save();
     }
 
-    /// Project folders missing on this computer (the project and its session came from another one) are
-    /// created by Pult itself, empty: there is no need to pick the folder by hand. The code
-    /// is pulled in later (`git clone` into an empty folder works). Only folders directly in the main one.
-    pub fn ensure_folders(&self) -> Vec<String> {
-        if !self.root_chosen {
-            return Vec::new();
+    /// "Create in the main folder" for a project from another computer: its folder is made, empty, where the other
+    /// computer keeps it (directly in the main folder); the code comes in when the session starts (`git clone`
+    /// into an empty folder). Returns an error text when the folder can't be made.
+    pub fn place_in_root(&mut self, id: &str) -> Result<(), String> {
+        let folder = split_key(id).0.to_string();
+        let path = self.root.join(&folder);
+        fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+        for entry in self.entries.iter_mut().filter(|entry| folder_of(&entry.path) == folder) {
+            entry.path = path.clone();
+            entry.unplaced = false;
         }
-        self.entries
-            .iter()
-            .filter(|entry| entry.path.parent() == Some(self.root.as_path()) && !entry.path.exists())
-            .filter(|entry| fs::create_dir_all(&entry.path).is_ok())
-            .map(|entry| folder_of(&entry.path))
-            .collect::<BTreeSet<String>>()
-            .into_iter()
-            .collect()
+        self.save();
+        Ok(())
     }
 
     /// Projects from other computers (`projects-<computer>.json` snapshots in `dir`). A project added
-    /// anywhere appears here too (`ensure_folders` creates its folder), one removed anywhere is removed;
+    /// anywhere appears here too (without its folder here it waits for the user to say where it lies), one removed anywhere is removed;
     /// when an add and a removal conflict, the later one wins. Session: a project without a session takes
     /// the other's; if they differ, the one pinned later stays; the previous one goes to history. Returns what
     /// changed: projects removed here — so the window closes their terminals.
@@ -893,6 +967,8 @@ impl ProjectStore {
         let mut pins: BTreeMap<String, SharedProject> = BTreeMap::new();
         let mut abouts: BTreeMap<String, (u64, String)> = BTreeMap::new();
         let mut providers: BTreeMap<String, (u64, String)> = BTreeMap::new();
+        // Folder → (when, name; `None` — reset to the folder's name).
+        let mut labels: BTreeMap<String, (u64, Option<String>)> = BTreeMap::new();
         for file in files.filter_map(Result::ok) {
             let Some(snapshot) =
                 fs::read_to_string(file.path()).ok().and_then(|text| serde_json::from_str::<SharedProjects>(&text).ok())
@@ -912,6 +988,10 @@ impl ProjectStore {
                     && providers.get(&name).is_none_or(|(at, _)| project.provider_at > *at)
                 {
                     providers.insert(name.clone(), (project.provider_at, provider));
+                }
+                let folder = split_key(&name).0.to_string();
+                if project.label_at > 0 && labels.get(&folder).is_none_or(|(at, _)| project.label_at > *at) {
+                    labels.insert(folder, (project.label_at, project.label.clone()));
                 }
                 if project.session.is_some() && pins.get(&name).is_none_or(|current| project.pinned_at > current.pinned_at) {
                     pins.insert(name, project);
@@ -951,9 +1031,16 @@ impl ProjectStore {
                     about_at: None,
                     provider: None,
                     provider_at: None,
+                    unplaced: !self.root.join(folder).exists(),
+                    label: None,
+                    label_at: None,
                 });
                 self.removed.remove(&name);
                 adopted.changed = true;
+            } else if !keep && local.contains_key(&name) && self.entries.iter().any(|entry| key_of(entry) == name && !self.in_root(&entry.path)) {
+                // A project outside the main folder is this computer's own: another computer's removal of a project
+                // with the same name is about its project, not this one.
+                continue;
             } else if !keep && local.contains_key(&name) {
                 for entry in self.entries.iter().filter(|entry| key_of(entry) == name) {
                     orphans.push((folder_of(&entry.path), entry.session.clone(), entry.previous.clone()));
@@ -1051,6 +1138,19 @@ impl ProjectStore {
             }
         }
 
+        // The project's name in Pult: the later change wins.
+        for entry in &mut self.entries {
+            let Some((at, label)) = labels.get(&folder_of(&entry.path)) else {
+                continue;
+            };
+            if *at > entry.label_at.unwrap_or(0) {
+                let label = label.as_deref().map(|label| one_line(label).chars().take(LABEL_MAX).collect::<String>()).filter(|label| !label.is_empty());
+                entry.label = label;
+                entry.label_at = Some(*at);
+                adopted.changed = true;
+            }
+        }
+
         // What the removed entries had goes to the history of the first project left in their folder, unless
         // some project of the folder already has it.
         for (folder, session, previous) in orphans {
@@ -1098,6 +1198,7 @@ impl ProjectStore {
             }
             let before = key_of(&self.entries[index]);
             self.entries[index].path = path.clone();
+            self.entries[index].unplaced = false;
             if name != old {
                 // Other computers see this as "old one removed, new one added" with the same session.
                 self.entries[index].added_at = Some(now);
@@ -1221,12 +1322,91 @@ fn folders_in(root: &Path) -> Vec<PathBuf> {
     folders
 }
 
+/// The owner's rule for the folder change: nothing that worked may change. A copy of the real `state.json` and the
+/// other computers' snapshots (the folder in `PULT_BASELINE_DIR`) is read, and what Pult makes of it — the list,
+/// keys, paths, sessions, subprojects, the shared snapshot and what adopting the others' snapshots would do — is
+/// compared with the record taken before the change (`baseline.txt` there).
+/// `PULT_BASELINE=record cargo test live_folders_baseline -- --ignored` writes the record; without it, compares.
+#[cfg(test)]
+mod baseline {
+    use super::*;
+
+    fn describe(dir: &Path) -> String {
+        let work = std::env::temp_dir().join(format!("pult-baseline-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&work);
+        fs::create_dir_all(&work).unwrap();
+        fs::copy(dir.join("state.json"), work.join("state.json")).unwrap();
+        let mut out = String::new();
+        let mut store = ProjectStore::load_from(Some(work.join("state.json")));
+        out.push_str(&format!("root {} chosen {}\n", store.root().display(), !store.needs_root()));
+        for project in store.list() {
+            out.push_str(&format!(
+                "project key={} folder={} sub={:?} path={} session={:?} previous={} about={:?} provider={:?} in_root={}\n",
+                project.id(),
+                project.folder(),
+                project.sub(),
+                project.path().display(),
+                project.session(),
+                project.previous().len(),
+                project.about(),
+                project.provider(),
+                store.in_root(project.path()),
+            ));
+        }
+        if let Some(shared) = shared_projects(&work.join("state.json")) {
+            for (name, project) in &shared.projects {
+                out.push_str(&format!("shared {name} session={:?} previous={}\n", project.session, project.previous.len()));
+            }
+        }
+        // what the other computers' snapshots would do here (no folders are created: adopt only reads and edits the list)
+        let snaps = work.join("shared");
+        fs::create_dir_all(&snaps).unwrap();
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("projects-") {
+                fs::copy(entry.path(), snaps.join(&name)).unwrap();
+            }
+        }
+        let adopted = store.adopt_shared(&snaps, |_| true);
+        out.push_str(&format!("adopt changed={} removed={:?}\n", adopted.changed, adopted.removed));
+        for project in store.list() {
+            out.push_str(&format!("after key={} path={} session={:?}\n", project.id(), project.path().display(), project.session()));
+        }
+        let _ = fs::remove_dir_all(&work);
+        out
+    }
+
+    #[test]
+    #[ignore]
+    fn live_folders_baseline() {
+        let Ok(dir) = std::env::var("PULT_BASELINE_DIR").map(PathBuf::from) else {
+            eprintln!("PULT_BASELINE_DIR is not set");
+            return;
+        };
+        let now = describe(&dir);
+        let record = dir.join("baseline.txt");
+        if std::env::var("PULT_BASELINE").is_ok_and(|value| value == "record") {
+            fs::write(&record, &now).unwrap();
+            println!("recorded {} lines", now.lines().count());
+            return;
+        }
+        let before = fs::read_to_string(&record).expect("record the baseline first");
+        if before != now {
+            for (a, b) in before.lines().zip(now.lines()).filter(|(a, b)| a != b).take(10) {
+                println!("- {a}\n+ {b}");
+            }
+        }
+        assert_eq!(before.lines().count(), now.lines().count(), "line count changed");
+        assert!(before == now, "what Pult makes of the existing projects changed");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn entry(path: &Path, session: Option<&str>, pinned_at: Option<u64>, added_at: Option<u64>) -> Entry {
-        Entry { path: path.to_path_buf(), session: session.map(str::to_string), previous: Vec::new(), pinned_at, added_at, sub: None, about: None, about_at: None, provider: None, provider_at: None }
+        Entry { path: path.to_path_buf(), session: session.map(str::to_string), previous: Vec::new(), pinned_at, added_at, sub: None, about: None, about_at: None, provider: None, provider_at: None, unplaced: false, label: None, label_at: None }
     }
 
     fn store(root: &Path, entries: Vec<Entry>, removed: &[(&str, u64)]) -> ProjectStore {
@@ -1279,6 +1459,134 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    /// A folder outside the main folder is added like any other; it stays this computer's own: it doesn't go into
+    /// the shared snapshot, and neither does its removal.
+    #[test]
+    fn a_folder_outside_the_main_folder_is_added_and_stays_local() {
+        let base = std::env::temp_dir().join(format!("pult-outside-add-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (root, elsewhere) = (base.join("Projects"), base.join("work/client/api"));
+        fs::create_dir_all(root.join("MAPLE")).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
+        let mut projects = store(&root, vec![entry(&root.join("MAPLE"), Some("s-maple"), Some(1), Some(1))], &[]);
+        assert_eq!(projects.add(&[elsewhere.clone()]), vec!["api".to_string()]);
+        assert_eq!(names(&projects), ["api", "MAPLE"]);
+        assert!(!projects.in_root(&elsewhere));
+        // the same name again — skipped
+        assert!(projects.add(&[base.join("work/other/api")]).is_empty());
+        // removing it is not shared
+        projects.remove("api");
+        assert!(!projects.removed.contains_key("api"));
+        assert_eq!(names(&projects), ["MAPLE"]);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Another computer removing a project of the same name (its own, in its main folder) leaves a project outside
+    /// this computer's main folder alone.
+    #[test]
+    fn a_removal_elsewhere_does_not_touch_a_local_project_outside_the_main_folder() {
+        let root = Path::new("/projects");
+        let outside = Path::new("/elsewhere/api");
+        let dir = snapshots("outside-removal", &[r#"{"projects": {}, "removed": {"api": 99}}"#]);
+        let mut projects = store(root, vec![entry(outside, Some("s-api"), Some(10), Some(5))], &[]);
+        projects.adopt_shared(&dir, |_| true);
+        assert_eq!(names(&projects), ["api"]);
+        assert_eq!(projects.list()[0].session(), Some("s-api"));
+    }
+
+    /// What other computers (and older versions of Pult there) get: only the projects of the main folder, as
+    /// before; a project outside it and its removal don't appear in the shared snapshot at all.
+    #[test]
+    fn the_shared_snapshot_keeps_only_the_main_folder_projects() {
+        let base = std::env::temp_dir().join(format!("pult-outside-snapshot-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (root, elsewhere) = (base.join("Projects"), base.join("work/api"));
+        fs::create_dir_all(root.join("MAPLE")).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
+        let state = base.join("state.json");
+        let mut projects = ProjectStore::load_from(Some(state.clone()));
+        projects.root = root.clone();
+        projects.root_chosen = true;
+        assert_eq!(projects.add(&[root.join("MAPLE"), elsewhere.clone()]).len(), 2);
+        let shared = shared_projects(&state).unwrap();
+        assert_eq!(shared.projects.keys().collect::<Vec<_>>(), ["MAPLE"]);
+        projects.remove("api");
+        let shared = shared_projects(&state).unwrap();
+        assert!(!shared.removed.contains_key("api"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A project from another computer without its folder here isn't given an empty folder by Pult: it waits for
+    /// the user — "Create in the main folder" or "Locate folder…" (anywhere).
+    #[test]
+    fn a_project_from_another_computer_waits_for_its_folder() {
+        let base = std::env::temp_dir().join(format!("pult-unplaced-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("Projects");
+        fs::create_dir_all(root.join("HERE")).unwrap();
+        let dir = snapshots("unplaced", &[r#"{"projects": {"HERE": {"added_at": 5}, "AWAY": {"session": "s-away", "added_at": 5}, "GONE": {"added_at": 5}}}"#]);
+        let mut projects = store(&root, Vec::new(), &[]);
+        projects.adopt_shared(&dir, |_| true);
+        let unplaced = |projects: &ProjectStore| projects.list().iter().filter(|p| p.unplaced()).map(|p| p.id().to_string()).collect::<Vec<_>>();
+        assert_eq!(unplaced(&projects), ["AWAY", "GONE"]);
+        assert!(!root.join("AWAY").exists(), "no empty folder made by Pult");
+        projects.place_in_root("AWAY").unwrap();
+        assert!(root.join("AWAY").is_dir());
+        assert_eq!(unplaced(&projects), ["GONE"]);
+        let elsewhere = base.join("work/GONE");
+        fs::create_dir_all(&elsewhere).unwrap();
+        projects.relocate("GONE", elsewhere.clone()).unwrap();
+        assert!(unplaced(&projects).is_empty());
+        assert_eq!(projects.list().iter().find(|p| p.id() == "GONE").unwrap().path(), elsewhere);
+        // the session came along
+        assert_eq!(projects.list().iter().find(|p| p.id() == "AWAY").unwrap().session(), Some("s-away"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// "Rename in Pult…": the name changes, the folder, key and session don't; another computer takes the later
+    /// name; an empty name (or the folder's own) goes back to the folder's name.
+    #[test]
+    fn a_project_is_renamed_in_pult_only() {
+        let root = Path::new("/projects");
+        let mut projects = store(root, vec![entry(&root.join("maple_tree"), Some("s-maple"), Some(1), Some(1))], &[]);
+        projects.set_label("maple_tree", "  Maple\nTree  ");
+        let project = &projects.list()[0];
+        assert_eq!((project.id(), project.name(), project.title().as_str(), project.folder()), ("maple_tree", "Maple Tree", "Maple Tree", "maple_tree"));
+        assert_eq!(project.session(), Some("s-maple"));
+        assert_eq!(project.path(), root.join("maple_tree"));
+        // shared, and taken by another computer
+        let shared = snapshot_of(&projects);
+        let dir = snapshots("label", &[&shared]);
+        let mut other = store(Path::new("/elsewhere"), vec![entry(Path::new("/elsewhere/maple_tree"), Some("s-maple"), Some(1), Some(1))], &[]);
+        assert!(other.adopt_shared(&dir, |_| true).changed);
+        assert_eq!(other.list()[0].name(), "Maple Tree");
+        // the older name doesn't win over a later one
+        other.set_label("maple_tree", "CC");
+        other.adopt_shared(&dir, |_| true);
+        assert_eq!(other.list()[0].name(), "CC");
+        // reset
+        projects.set_label("maple_tree", "");
+        assert_eq!(projects.list()[0].name(), "maple_tree");
+        projects.set_label("maple_tree", "Again");
+        projects.set_label("maple_tree", "maple_tree");
+        assert_eq!(projects.list()[0].name(), "maple_tree");
+    }
+
+    /// A split project is one project: its name in Pult is on every subproject and in the subprojects' titles.
+    #[test]
+    fn a_split_project_keeps_one_name() {
+        let root = Path::new("/projects");
+        let mut a = entry(&root.join("MAPLE"), Some("s-a"), Some(1), Some(1));
+        a.sub = Some("API".into());
+        let mut b = entry(&root.join("MAPLE"), Some("s-b"), Some(1), Some(1));
+        b.sub = Some("Web".into());
+        let mut projects = store(root, vec![a, b], &[]);
+        projects.set_label("MAPLE/Web", "Maple Shop");
+        let titles: Vec<String> = projects.list().iter().map(|project| project.title()).collect();
+        assert_eq!(titles, ["Maple Shop › API", "Maple Shop › Web"]);
+        assert_eq!(projects.list()[0].id(), "MAPLE/API");
+    }
+
     #[test]
     fn a_dropped_session_stays_among_the_previous_ones() {
         let root = Path::new("/projects");
@@ -1301,7 +1609,6 @@ mod tests {
         projects.root_chosen = false;
         assert!(projects.needs_root());
         assert!(!projects.adopt_shared(&dir, |_| true).changed, "nowhere to put projects from other computers yet");
-        assert!(projects.ensure_folders().is_empty());
         assert!(projects.choose_root(chosen.join("missing")).is_err());
         projects.choose_root(chosen.clone()).unwrap();
         assert!(!projects.needs_root());
@@ -1396,6 +1703,8 @@ mod tests {
                         about_at: entry.about_at.unwrap_or(0),
                         provider: entry.provider.clone(),
                         provider_at: entry.provider_at.unwrap_or(0),
+                        label: entry.label.clone(),
+                        label_at: entry.label_at.unwrap_or(0),
                     };
                     (key_of(entry), shared)
                 })

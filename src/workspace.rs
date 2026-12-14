@@ -34,7 +34,7 @@ use gpui_kit::{
 
 use crate::actions::{
     AddFolders, AllSessions, SortSessions, ClearTerminal, CloneSubproject, CopyPath, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
-    RemoveProject, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleImportant, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseGlm, UseMinimax, ZoomIn,
+    RemoveProject, RenameInPult, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleImportant, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseGlm, UseMinimax, ZoomIn,
     ZoomOut, ZoomReset,
 };
 use gpui_kit::assets::IconName as AssetIcon;
@@ -1318,6 +1318,28 @@ impl Workspace {
             .collect()
     }
 
+    /// "Rename in Pult…": the project's name in Pult only; the folder stays as it is.
+    fn rename_in_pult(&mut self, _: &RenameInPult, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.current().cloned() else {
+            return;
+        };
+        dialogs::open_label(
+            cx.entity().downgrade(),
+            project.id().to_string(),
+            project.label().to_string(),
+            project.folder().to_string(),
+            display_path(project.path()),
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn set_label(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+        self.store.set_label(id, name);
+        self.reload();
+        cx.notify();
+    }
+
     fn rename_project(&mut self, _: &RenameProject, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.current().cloned().filter(Project::exists) else {
             return;
@@ -1538,11 +1560,6 @@ impl Workspace {
             self.dropped.insert(id.clone());
         }
         if !empty.is_empty() {
-            self.reload();
-        }
-        // Pult creates project folders that don't exist here. Not during a folder move: the old
-        // path is already free there, and an empty folder would take its place.
-        if self.moving.is_none() && !self.store.ensure_folders().is_empty() {
             self.reload();
         }
         // A session started in the project terminal showed up in the list — pin it.
@@ -2671,6 +2688,31 @@ impl Workspace {
         dialogs::open_add_folders(cx.entity().downgrade(), root, candidates, window, cx);
     }
 
+    /// "Create in the main folder" for a project from another computer whose folder isn't here.
+    pub(crate) fn place_in_root(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.store.place_in_root(id) {
+            Ok(()) => {
+                self.reload();
+                self.select(id, window, cx);
+            }
+            Err(error) => window.push_notification(tr!("workspace.could_not_create_folder", error = error), cx),
+        }
+        cx.notify();
+    }
+
+    /// "Other folder…": Finder's chooser, any folders on the computer. Pult remembers where they are; nothing is moved.
+    pub(crate) fn add_other_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: true, prompt: Some(t("common.choose").into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            if paths.is_empty() {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| this.add_paths(paths, window, cx));
+        })
+        .detach();
+    }
+
     fn sort_sessions_action(&mut self, _: &SortSessions, window: &mut Window, cx: &mut Context<Self>) {
         self.open_sessions_window(true, window, cx);
     }
@@ -2697,11 +2739,11 @@ impl Workspace {
                 }),
                 Some(sub) => {
                     let entry = (project.id().to_string(), sub.to_string());
-                    match targets.iter_mut().find(|target| target.key.is_none() && target.title == project.folder()) {
+                    match targets.iter_mut().find(|target| target.key.is_none() && target.folder == project.path()) {
                         Some(target) => target.subs.push(entry),
                         None => targets.push(crate::sort_list::Target {
                             key: None,
-                            title: project.folder().to_string(),
+                            title: project.label().to_string(),
                             folder: project.path().to_path_buf(),
                             subs: vec![entry],
                         }),
@@ -2920,7 +2962,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The project folder was moved by hand: point to its new location. Projects live only in the main folder.
+    /// The project folder was moved by hand: point to its new location, anywhere on the computer.
     /// Claude Code's conversation, memory and trust follow it; the session stays the same.
     fn relocate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
@@ -2944,11 +2986,8 @@ impl Workspace {
         let Some(project) = self.project(id).cloned() else {
             return;
         };
-        if !self.store.in_root(&path) {
-            let root = display_path(self.store.root());
-            window.push_notification(tr!("workspace.pult_projects_live_only_in", root = root), cx);
-            return;
-        }
+        // The new place may be anywhere on the computer. A project that leaves the main folder (or comes into it)
+        // changes whether other computers see it: it is shared only while it lies directly in the main folder.
         let new_name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         if new_name != project.folder() && !self.siblings(&new_name).is_empty() {
             window.push_notification(tr!("workspace.project_new_name_is_already", new_name = new_name), cx);
@@ -3069,6 +3108,7 @@ impl Workspace {
             .current()
             .filter(|project| project.exists())
             .map(|project| tr!("workspace.rename_name", name = project.folder()));
+        let rename_in_pult = self.current().map(|project| tr!("workspace.rename_in_pult_cmd", name = project.label()));
         let subproject = self.current().filter(|project| project.exists()).and_then(|project| {
             if project.sub().is_some() {
                 let label = tr!("workspace.new_subproject_in_name_cmd", name = project.folder());
@@ -3095,6 +3135,7 @@ impl Workspace {
                 pause,
                 restart,
                 rename,
+                rename_in_pult,
                 subproject,
                 clone,
                 provider: self.current().map(|project| self.provider_of(project)).unwrap_or(crate::models::Provider::Claude),
@@ -3125,6 +3166,7 @@ impl Workspace {
             PaletteAction::ModelsSettings => self.open_settings_at(Some(crate::settings::MODELS_PAGE), cx),
             PaletteAction::FclaudeSettings => self.open_settings_at(Some(crate::settings::FCLAUDE_PAGE), cx),
             PaletteAction::RenameProject => self.rename_project(&RenameProject, window, cx),
+            PaletteAction::RenameInPult => self.rename_in_pult(&RenameInPult, window, cx),
             PaletteAction::SplitProject => self.split_current(&SplitProject, window, cx),
             PaletteAction::NewSubproject => self.new_subproject(&NewSubproject, window, cx),
             PaletteAction::CloneSubproject => self.clone_current(&CloneSubproject, window, cx),
@@ -3422,6 +3464,11 @@ impl Workspace {
             let parts: Vec<&str> = command.trim().split(':').collect();
             match parts.as_slice() {
                 ["add", folder] => self.add_paths(vec![self.store.root().join(folder)], window, cx),
+                // any folder by its full path (a project outside the main folder)
+                ["addpath", path] => self.add_paths(vec![PathBuf::from(path)], window, cx),
+                ["addwindow"] => self.add_folders(&AddFolders, window, cx),
+                ["label", key, name] => self.set_label(key, name, cx),
+                ["labelwindow"] => self.rename_in_pult(&RenameInPult, window, cx),
                 ["new", name] => {
                     self.create_project(name, window, cx);
                 }
@@ -3721,6 +3768,7 @@ impl Workspace {
                                     .menu_with_disabled(t("common.restart_session"), Box::new(RestartSession), !can_restart)
                                     .menu_with_disabled(switch_label, Box::new(SwitchSession), !can_switch)
                                     .menu(t("common.clear_terminal_screen"), Box::new(ClearTerminal))
+                                    .menu(t("common.rename_in_pult"), Box::new(RenameInPult))
                                     .menu_with_disabled(t("common.rename_project"), Box::new(RenameProject), !can_switch)
                                     .separator()
                                     .when(can_split, |menu| {
@@ -3807,7 +3855,9 @@ impl Workspace {
         let missing = !project.exists();
         let activity = self.activity(project);
         let remote = self.elsewhere(project).is_some();
-        let state = if missing {
+        let state = if missing && project.unplaced() {
+            t("workspace.folder_not_chosen")
+        } else if missing {
             t("workspace.folder_not_found")
         } else if remote {
             t("workspace.on_another_computer")
@@ -3921,6 +3971,7 @@ impl Workspace {
                         .when(is_sub, |menu| {
                             menu.menu_with_disabled(t("common.clone_subproject"), Box::new(CloneSubproject), !can_clone)
                         })
+                        .menu(t("common.rename_in_pult"), Box::new(RenameInPult))
                         .menu_with_disabled(t("common.rename_project"), Box::new(RenameProject), missing)
                         .menu(
                             if is_sub { t("common.remove_subproject") } else { t("common.remove_from_pult") },
@@ -3971,8 +4022,10 @@ impl Workspace {
             .unwrap_or_else(|| kids[0].id().to_string());
         let path = kids[0].path().to_path_buf();
         let missing = !kids[0].exists();
-        let item = SidebarMenuItem::new(folder.to_string())
-            .accessibility_label(format!("{folder}, {tip}"))
+        // The name in Pult (the folder's unless renamed in Pult); the row's key stays the folder.
+        let label = kids[0].label().to_string();
+        let item = SidebarMenuItem::new(label.clone())
+            .accessibility_label(format!("{label}, {tip}"))
             .active(!stored_open && inside)
             .default_open(stored_open)
             .click_to_open(true)
@@ -4201,6 +4254,23 @@ impl Workspace {
                     let _ = workspace.update(cx, |this, cx| this.relocate(&id, window, cx));
                 }
             };
+            if project.unplaced() {
+                let create = {
+                    let (workspace, id) = (workspace.clone(), id.clone());
+                    move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut gpui_kit::App| {
+                        let _ = workspace.update(cx, |this, cx| this.place_in_root(&id, window, cx));
+                    }
+                };
+                return Some(terminal::placeholder(
+                    t("workspace.project_from_another_computer"),
+                    tr!("workspace.where_does_it_lie_here", root = display_path(self.store.root()), folder = project.folder()),
+                    vec![
+                        Button::new("unplaced-create").label(t("workspace.create_in_main_folder")).on_click(create),
+                        Button::new("unplaced-locate").label(t("workspace.locate_folder")).on_click(relocate),
+                    ],
+                    cx,
+                ));
+            }
             return Some(terminal::placeholder(
                 t("workspace.folder_not_found_2"),
                 tr!("workspace.path_is_no_longer_there", path = display_path(project.path())),
@@ -4774,14 +4844,15 @@ impl Workspace {
                     let _ = workspace.update(cx, |this, cx| this.relocate(&id, window, cx));
                 }
             };
+            let unplaced = project.unplaced();
             v_flex()
                 .p_2()
                 .gap_2()
-                .child(t("workspace.folder_not_found_2"))
+                .child(if unplaced { t("workspace.project_from_another_computer") } else { t("workspace.folder_not_found_2") })
                 .child(
                     div()
                         .text_color(muted)
-                        .child(t("workspace.session_is_saved_locate_project")),
+                        .child(if unplaced { t("workspace.say_where_project_lies") } else { t("workspace.session_is_saved_locate_project") }),
                 )
                 .child(
                     div().child(
@@ -5643,6 +5714,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::open_palette))
             .on_action(cx.listener(Self::remove_project))
             .on_action(cx.listener(Self::rename_project))
+            .on_action(cx.listener(Self::rename_in_pult))
             .on_action(cx.listener(Self::split_current))
             .on_action(cx.listener(Self::new_subproject))
             .on_action(cx.listener(Self::clone_current))

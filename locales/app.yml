@@ -64,6 +64,9 @@ common:
   rename_project:
     en: "Rename project…"
     ru: "Переименовать проект…"
+  rename_in_pult:
+    en: "Rename in Pult…"
+    ru: "Переименовать в Пульте…"
   remove_from_pult:
     en: "Remove from Pult…"
     ru: "Убрать из пульта…"
@@ -230,8 +233,20 @@ dialogs:
     en: "Add folders"
     ru: "Добавить папки"
   folders_in_root_that_aren:
-    en: "Folders in %{root} that aren’t in Pult yet. Pult’s projects live only in the main folder."
-    ru: "Папки из %{root}, которых ещё нет в пульте. Проекты пульта лежат только в главной папке."
+    en: "Folders in %{root} that aren’t in Pult yet. A folder anywhere else — “Other folder…”."
+    ru: "Папки из %{root}, которых ещё нет в пульте. Папка в другом месте — «Другая папка…»."
+  other_folder:
+    en: "Other folder…"
+    ru: "Другая папка…"
+  label_title:
+    en: "Rename in Pult"
+    ru: "Переименовать в Пульте"
+  label_description:
+    en: "Only Pult’s name for the project changes. The folder %{path} and its sessions stay as they are. Leave the field empty to use the folder’s name."
+    ru: "Меняется только название проекта в Пульте. Папка %{path} и её сессии остаются как есть. Пустое поле — название папки."
+  label_field:
+    en: "Name"
+    ru: "Название"
 
 app:
   pult_env:
@@ -1201,9 +1216,6 @@ workspace:
     many:
       en: "Added %{count} folders"
       ru: "Добавлено %{count} папок"
-  pult_projects_live_only_in:
-    en: "Pult projects live only in the main folder, %{root}."
-    ru: "Проекты пульта лежат только в главной папке %{root}."
   project_new_name_is_already:
     en: "Project “%{new_name}” is already in Pult"
     ru: "Проект «%{new_name}» уже есть в пульте"
@@ -1258,6 +1270,9 @@ workspace:
   rename_name:
     en: "Rename “%{name}”…"
     ru: "Переименовать «%{name}»…"
+  rename_in_pult_cmd:
+    en: "Rename “%{name}” in Pult…"
+    ru: "Переименовать «%{name}» в Пульте…"
   remove_name_from_pult:
     en: "Remove “%{name}” from Pult?"
     ru: "Убрать «%{name}» из пульта?"
@@ -1285,6 +1300,24 @@ workspace:
   folder_not_found:
     en: "folder not found"
     ru: "папка не найдена"
+  folder_not_chosen:
+    en: "folder not chosen"
+    ru: "папка не выбрана"
+  project_from_another_computer:
+    en: "Project from another computer"
+    ru: "Проект с другого компьютера"
+  where_does_it_lie_here:
+    en: "Where is it on this computer? Locate its folder, or create an empty %{folder} in %{root} — the code comes in when the session starts."
+    ru: "Где он лежит на этом компьютере? Укажите его папку или создайте пустую %{folder} в %{root} — код подтянется, когда запустится сессия."
+  say_where_project_lies:
+    en: "The session is saved. Say where the project is on this computer and it will open there."
+    ru: "Сессия сохранена. Укажите, где проект лежит на этом компьютере, — она откроется там."
+  create_in_main_folder:
+    en: "Create in the main folder"
+    ru: "Создать в главной папке"
+  could_not_create_folder:
+    en: "Couldn’t create the folder: %{error}"
+    ru: "Не удалось создать папку: %{error}"
   on_another_computer:
     en: "on another computer"
     ru: "на другом компьютере"
