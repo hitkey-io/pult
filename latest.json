@@ -1,12 +1,12 @@
 {
-  "version": "0.8.4",
-  "sha256": "a74b54bda962eb43da28f79f5cf78cad2b0e5f74e58cbfd7e04231689aac5712",
-  "size": 16658207,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.8.4/Pult-0.8.4.dmg",
+  "version": "0.9.0",
+  "sha256": "19049e90a0827e2514f6f284e01539b9fa152c0f18560efa8fa066f8fe510022",
+  "size": 16584931,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.9.0/Pult-0.9.0.dmg",
   "notes": [
-    "Pult looks after its sessions' memory: idle sessions and everything they started run in the background, while the open project and sessions at work keep their priority; only Pult's own sessions are touched",
-    "When memory runs out, the largest idle session is paused — the conversation is kept and Continue picks it up; never the open project, a session at work or a project marked important",
-    "Settings → Memory: switch it on or off, choose the threshold, pause when short, empty caches when the disk is nearly full; the session panel shows each session's memory",
-    "A session no longer stops taking input after a pult command run inside it: the shell Pult reads the environment from no longer takes the session's terminal"
+    "A project can live in any folder: Add folders has \"Other folder…\", and \"Locate folder…\" takes a folder anywhere on the computer; Pult only remembers where it is, nothing is moved",
+    "A project outside the main folder stays on this computer; projects in the main folder sync as before",
+    "A project from another computer whose folder isn't here is no longer given an empty folder: it asks — \"Create in the main folder\" or \"Locate folder…\"",
+    "\"Rename in Pult…\" gives a project its own name in Pult; the folder and its sessions stay as they are, and the name goes to your other computers"
   ]
 }
