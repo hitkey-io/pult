@@ -1,10 +1,10 @@
 {
-  "version": "0.10.0",
-  "sha256": "6e779162caaf593a4eb2f1d110611b98ab15c5006d70a03aa0167362cbb13674",
-  "size": 16580622,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.10.0/Pult-0.10.0.dmg",
+  "version": "0.10.1",
+  "sha256": "030d15f1ac5ff4111c73bfac9aca74dc1b52e2d274bd68a6cacc5d61aa4a1ffc",
+  "size": 16515321,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.10.1/Pult-0.10.1.dmg",
   "notes": [
-    "DeepSeek joins Claude, GLM and MiniMax: a project can run its sessions on deepseek-flash, chosen in its Models row or with ⌘K",
-    "Settings → Models → DeepSeek: paste an API key from the DeepSeek Platform; Pult checks it against your balance and says so if the account is empty"
+    "The Models row in the session panel is a menu with the current provider, so all four fit",
+    "API keys in Settings → Models are saved with Enter or the Save button that appears next to the field; Esc puts the saved key back"
   ]
 }
