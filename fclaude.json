@@ -1,12 +1,11 @@
 {
-  "version": "2.1.332-215",
-  "sha256": "3e21d07391a3a9390b5a9356a293549a22ec55bc24ccb3f8e56ea39d6a3c2e5c",
-  "size": 5297703,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-215/fclaude-macos.zip",
+  "version": "2.1.332-217",
+  "sha256": "04e2ebfe00b2b9785b44eb141cfef9609b988e0cbc00d84688fa10dbe84ea2d4",
+  "size": 5362182,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-217/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Ctrl+Enter while a call to an MCP server runs does not cancel it: the call goes on in the background, as Claude Code does, and the model is told when it ends. TaskStop and /tasks see and stop any background work — commands and calls alike.",
-    "Leaving the session asks first while background work runs, and the work stops with the session: nothing is left running behind.",
-    "A turn no longer stops after a hundred steps; only --max-turns sets a limit."
+    "The plan approval dialog wraps its choices and the text typed into \"Tell Claude what to change\" at the window's edge, the next rows standing under the text, as Claude Code does. Before, a choice longer than the window and a typed line were cut off.",
+    "The dialog's footer ends with \"esc to cancel\" and shortens the plan file's path to fit one line; without a plan it shows \"enter to confirm · esc to cancel\"."
   ]
 }
