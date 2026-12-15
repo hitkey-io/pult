@@ -1,0 +1,2 @@
+DeepSeek joins Claude, GLM and MiniMax: a project can run its sessions on deepseek-flash, chosen in its Models row or with ⌘K
+Settings → Models → DeepSeek: paste an API key from the DeepSeek Platform; Pult checks it against your balance and says so if the account is empty
