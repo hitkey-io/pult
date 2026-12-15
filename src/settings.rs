@@ -82,6 +82,10 @@ struct ModelsUi {
     mm_key: Entity<InputState>,
     mm_check: Check,
     mm_connecting: bool,
+    /// DeepSeek's, the same again.
+    ds_key: Entity<InputState>,
+    ds_check: Check,
+    ds_connecting: bool,
     /// The login shell sets its own `ANTHROPIC_*` variables (found once, in the background).
     shell_env: bool,
 }
@@ -1427,6 +1431,10 @@ impl SettingsView {
             workspace.upgrade().map(|workspace| workspace.read(cx).projects_on(models::Provider::Minimax)).unwrap_or_default();
         let mm_connected = config.connected(models::Provider::Minimax);
         let mm_connecting = self.models.mm_connecting && !mm_connected;
+        let ds_projects =
+            workspace.upgrade().map(|workspace| workspace.read(cx).projects_on(models::Provider::Deepseek)).unwrap_or_default();
+        let ds_connected = config.connected(models::Provider::Deepseek);
+        let ds_connecting = self.models.ds_connecting && !ds_connected;
 
         // Claude: always there, nothing to choose.
         let claude_item = SettingItem::render(|_, _, cx| {
@@ -1654,9 +1662,101 @@ impl SettingsView {
             }));
         }
 
-        let mut page = SettingPage::new(t("models.page")).icon(Icon::new(AssetIcon::Bot)).group(claude).group(glm).group(minimax);
+        // DeepSeek: the same states as MiniMax; its account can be empty (nothing to pay with).
+        let mut deepseek = SettingGroup::new().item(group_heading(t("models.ds_group")));
+        let ds_key_item = key_row(
+            self.models.ds_key.clone(),
+            self.models.ds_check,
+            KeyNotes {
+                empty: t("models.ds_key_empty"),
+                offline: t("models.ds_key_offline"),
+                no_balance: Some((t("models.ds_key_no_balance"), t("models.ds_keys_link"), models::DEEPSEEK_KEYS_URL)),
+            },
+            cx,
+        );
+        if ds_connected {
+            let disconnect = disconnect_handler(view.clone(), workspace.clone(), models::Provider::Deepseek, ds_projects);
+            deepseek = deepseek
+                .item(ds_key_item)
+                .item(SettingItem::render(|_, _, cx| {
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Label::new(t("models.mm_model_title")).text_sm())
+                                .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("models.ds_model_hint"))),
+                        )
+                        .child(div().flex_shrink_0().text_sm().child(models::DEEPSEEK_MODEL))
+                }))
+                .item(SettingItem::render(move |_, _, _| {
+                    h_flex().w_full().justify_end().child(
+                        Button::new("models-ds-disconnect")
+                            .outline()
+                            .danger()
+                            .label(t("models.ds_disconnect"))
+                            .on_click(disconnect.clone()),
+                    )
+                }));
+        } else if ds_connecting {
+            let cancel = {
+                let view = view.clone();
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.models.ds_key.update(cx, |key, cx| key.set_value("", window, cx));
+                        this.models.ds_check = Check::Idle;
+                        this.models.ds_connecting = false;
+                        cx.notify();
+                    });
+                }
+            };
+            deepseek = deepseek.item(ds_key_item).item(SettingItem::render(move |_, _, _| {
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .child(Button::new("models-ds-connect-cancel").outline().label(t("common.cancel")).on_click(cancel.clone()))
+            }));
+        } else {
+            let connect = {
+                let view = view.clone();
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.models.ds_connecting = true;
+                        this.models.ds_key.update(cx, |key, cx| key.focus(window, cx));
+                        cx.notify();
+                    });
+                }
+            };
+            deepseek = deepseek.item(SettingItem::render(move |_, _, cx| {
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Label::new(t("models.glm_off_title")).text_sm())
+                            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("models.ds_off_hint")))
+                            .child(div().mt_0p5().child(plan_page("models-ds-keys-page", t("models.ds_keys_link"), models::DEEPSEEK_KEYS_URL))),
+                    )
+                    .child(
+                        Button::new("models-ds-connect")
+                            .primary()
+                            .flex_shrink_0()
+                            .label(t("models.ds_connect"))
+                            .on_click(connect.clone()),
+                    )
+            }));
+        }
+
+        let mut page =
+            SettingPage::new(t("models.page")).icon(Icon::new(AssetIcon::Bot)).group(claude).group(glm).group(minimax).group(deepseek);
         // Warnings concern every provider that isn't Claude: once, under all of them.
-        if connected || mm_connected {
+        if connected || mm_connected || ds_connected {
             let mut warnings = Vec::new();
             if self.models.shell_env {
                 warnings.push(SettingItem::render(|_, _, _| Alert::warning("models-shell", t("models.warn_shell")).into_any_element()));
@@ -1710,6 +1810,47 @@ impl SettingsView {
                 if matches!(this.models.mm_check, Check::Rejected | Check::NoBalance) {
                     this.models.mm_connecting = true;
                     edit_config(&this.workspace, cx, |config| config.minimax.key.clear());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// DeepSeek's key field was committed (Enter, leaving the field): save the key and check it.
+    fn deepseek_key_commit(&mut self, force: bool, cx: &mut Context<Self>) {
+        let value = self.models.ds_key.read(cx).value().trim().to_string();
+        let config = models::load(&crate::sync::Paths::real());
+        if value != config.deepseek.key {
+            let key = value.clone();
+            edit_config(&self.workspace, cx, move |config| config.deepseek.key = key);
+        } else if !force && matches!(self.models.ds_check, Check::Ok | Check::Checking) {
+            return;
+        }
+        if value.is_empty() {
+            self.models.ds_check = Check::Idle;
+            cx.notify();
+            return;
+        }
+        self.models.ds_check = Check::Checking;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let key = value.clone();
+            let result = cx.background_spawn(async move { models::check_deepseek_key(&key) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.models.ds_key.read(cx).value().trim() != value {
+                    return;
+                }
+                this.models.ds_check = match result {
+                    models::KeyCheck::Valid => Check::Ok,
+                    models::KeyCheck::Rejected => Check::Rejected,
+                    models::KeyCheck::Offline => Check::Offline,
+                    models::KeyCheck::NoBalance => Check::NoBalance,
+                };
+                // A key that doesn't fit — or an account with nothing to pay with — isn't DeepSeek connected.
+                if matches!(this.models.ds_check, Check::Rejected | Check::NoBalance) {
+                    this.models.ds_connecting = true;
+                    edit_config(&this.workspace, cx, |config| config.deepseek.key.clear());
                 }
                 cx.notify();
             });
@@ -1904,6 +2045,7 @@ fn disconnect_handler(
                         let models = &mut this.models;
                         let (key, check, connecting) = match provider {
                             models::Provider::Minimax => (&models.mm_key, &mut models.mm_check, &mut models.mm_connecting),
+                            models::Provider::Deepseek => (&models.ds_key, &mut models.ds_check, &mut models.ds_connecting),
                             _ => (&models.key, &mut models.check, &mut models.connecting),
                         };
                         *check = Check::Idle;
@@ -2174,6 +2316,17 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
                     this.minimax_key_commit(false, cx);
                 }
             }));
+            let saved_ds = models::load(&crate::sync::Paths::real()).deepseek.key;
+            let ds_key = cx.new(|cx| {
+                let mut state = InputState::new(window, cx).placeholder(t("models.ds_key_placeholder")).default_value(saved_ds.clone());
+                state.set_masked(true, window, cx);
+                state
+            });
+            subscriptions.push(cx.subscribe_in(&ds_key, window, |this: &mut SettingsView, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.deepseek_key_commit(false, cx);
+                }
+            }));
             let mut view = SettingsView {
                 workspace,
                 sync: SyncUi { address, phase, busy: false, pushing: false, error: None, server: None, ticks: 0, sent_at: 0 },
@@ -2184,6 +2337,9 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
                     mm_key,
                     mm_check,
                     mm_connecting: mm_check == Check::NoBalance,
+                    ds_key,
+                    ds_check: Check::Idle,
+                    ds_connecting: false,
                     shell_env: false,
                 },
                 languages: LanguagesUi { statuses: None, busy: Default::default(), errors: Default::default() },

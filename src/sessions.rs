@@ -294,7 +294,7 @@ pub fn model_override(last: Option<&str>, provider: crate::models::Provider, cho
     }
     match provider {
         crate::models::Provider::Claude => Some(chosen.filter(|model| !model.is_empty()).unwrap_or("opus").to_string()),
-        crate::models::Provider::Glm | crate::models::Provider::Minimax => Some("opus".to_string()),
+        crate::models::Provider::Glm | crate::models::Provider::Minimax | crate::models::Provider::Deepseek => Some("opus".to_string()),
     }
 }
 

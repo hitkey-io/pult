@@ -34,7 +34,7 @@ use gpui_kit::{
 
 use crate::actions::{
     AddFolders, AllSessions, SortSessions, ClearTerminal, CloneSubproject, CopyPath, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
-    RemoveProject, RenameInPult, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleImportant, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseGlm, UseMinimax, ZoomIn,
+    RemoveProject, RenameInPult, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleImportant, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseDeepseek, UseGlm, UseMinimax, ZoomIn,
     ZoomOut, ZoomReset,
 };
 use gpui_kit::assets::IconName as AssetIcon;
@@ -149,6 +149,7 @@ pub struct Workspace {
     glm_key: bool,
     /// The same for MiniMax.
     minimax_key: bool,
+    deepseek_key: bool,
 
     /// The running `claude` processes, Pult's and others', from the live registry (`sessions::agents_from_live`).
     agents: Vec<Agent>,
@@ -305,6 +306,7 @@ impl Workspace {
             pulled_for_move: None,
             glm_key: false,
             minimax_key: false,
+            deepseek_key: false,
             agents: Vec::new(),
             agents_loaded: false,
             polling: false,
@@ -1159,6 +1161,7 @@ impl Workspace {
         let config = crate::models::load(&crate::sync::Paths::real());
         self.glm_key = config.connected(crate::models::Provider::Glm);
         self.minimax_key = config.connected(crate::models::Provider::Minimax);
+        self.deepseek_key = config.connected(crate::models::Provider::Deepseek);
     }
 
     /// The provider can be chosen for a project on this computer.
@@ -1167,6 +1170,7 @@ impl Workspace {
             crate::models::Provider::Claude => true,
             crate::models::Provider::Glm => self.glm_key,
             crate::models::Provider::Minimax => self.minimax_key,
+            crate::models::Provider::Deepseek => self.deepseek_key,
         }
     }
 
@@ -1198,6 +1202,10 @@ impl Workspace {
 
     fn use_minimax(&mut self, _: &UseMinimax, window: &mut Window, cx: &mut Context<Self>) {
         self.use_provider(crate::models::Provider::Minimax, window, cx);
+    }
+
+    fn use_deepseek(&mut self, _: &UseDeepseek, window: &mut Window, cx: &mut Context<Self>) {
+        self.use_provider(crate::models::Provider::Deepseek, window, cx);
     }
 
     fn open_models(&mut self, _: &OpenModels, _: &mut Window, cx: &mut Context<Self>) {
@@ -4884,7 +4892,7 @@ impl Workspace {
         let provider = self.provider_of(project);
         let workspace = cx.entity().downgrade();
         let id = project.id().to_string();
-        const ALL: [Provider; 3] = [Provider::Claude, Provider::Glm, Provider::Minimax];
+        const ALL: [Provider; 4] = [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek];
         // A handler on each button, not on the group: the group's handler runs on mouse clicks only.
         let mut group = ButtonGroup::new("session-models").outline().xsmall().disabled(starting);
         for each in ALL {
@@ -5721,6 +5729,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::use_claude))
             .on_action(cx.listener(Self::use_glm))
             .on_action(cx.listener(Self::use_minimax))
+            .on_action(cx.listener(Self::use_deepseek))
             .on_action(cx.listener(Self::open_models))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

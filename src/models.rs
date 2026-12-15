@@ -59,7 +59,18 @@ pub enum Provider {
     Claude,
     Glm,
     Minimax,
+    Deepseek,
 }
+
+/// Where DeepSeek serves the Anthropic protocol.
+pub const DEEPSEEK_URL: &str = "https://api.deepseek.com/anthropic";
+/// The model DeepSeek gives Claude Code (owner's choice: Flash). Claude Code needs `[1m]` for its 1M context window.
+pub const DEEPSEEK_MODEL: &str = "deepseek-flash";
+/// Where the DeepSeek key is taken.
+pub const DEEPSEEK_KEYS_URL: &str = "https://platform.deepseek.com/api_keys";
+/// Where the key is checked: the account's balance, asked with the key — a wrong key gets 401, an empty account
+/// answers `is_available: false`. Costs nothing.
+const DEEPSEEK_BALANCE_URL: &str = "https://api.deepseek.com/user/balance";
 
 /// Where MiniMax serves the Anthropic protocol (M Plan).
 pub const MINIMAX_URL: &str = "https://api.minimax.io/anthropic";
@@ -78,6 +89,13 @@ const MINIMAX_TRIAL_TOKENS: u32 = 16;
 /// MiniMax in `models.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Minimax {
+    #[serde(default)]
+    pub key: String,
+}
+
+/// DeepSeek in `models.json`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Deepseek {
     #[serde(default)]
     pub key: String,
 }
@@ -139,6 +157,8 @@ pub struct Config {
     pub disconnected: bool,
     #[serde(default)]
     pub minimax: Minimax,
+    #[serde(default)]
+    pub deepseek: Deepseek,
 }
 
 impl Default for Config {
@@ -152,6 +172,7 @@ impl Default for Config {
             default_glm: false,
             disconnected: false,
             minimax: Minimax::default(),
+            deepseek: Deepseek::default(),
         }
     }
 }
@@ -167,6 +188,7 @@ impl Config {
             Provider::Claude => true,
             Provider::Glm => self.has_key(),
             Provider::Minimax => !self.minimax.key.trim().is_empty(),
+            Provider::Deepseek => !self.deepseek.key.trim().is_empty(),
         }
     }
 }
@@ -331,6 +353,26 @@ fn minimax_env(config: &Config) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// What DeepSeek gives Claude Code on its integration page (Flash for every role, subagents included; compaction at
+/// 786 432 tokens), plus what GLM and MiniMax get too: a long timeout and no traffic or telemetry meant for Anthropic.
+fn deepseek_env(config: &Config) -> Vec<(&'static str, String)> {
+    let long = format!("{DEEPSEEK_MODEL}[1m]");
+    vec![
+        ("ANTHROPIC_AUTH_TOKEN", config.deepseek.key.trim().to_string()),
+        ("ANTHROPIC_BASE_URL", DEEPSEEK_URL.to_string()),
+        ("API_TIMEOUT_MS", "3000000".into()),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()),
+        ("DISABLE_TELEMETRY", "1".into()),
+        ("ANTHROPIC_MODEL", long.clone()),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", long.clone()),
+        ("ANTHROPIC_DEFAULT_SONNET_MODEL", long),
+        ("ANTHROPIC_DEFAULT_HAIKU_MODEL", DEEPSEEK_MODEL.to_string()),
+        ("CLAUDE_CODE_SUBAGENT_MODEL", DEEPSEEK_MODEL.to_string()),
+        ("CLAUDE_CODE_EFFORT_LEVEL", "max".into()),
+        ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "786432".into()),
+    ]
+}
+
 /// Point Claude Code at `to`. The settings of GLM (`models.json`) are read here; a missing key is an error.
 pub fn apply(paths: &Paths, to: Provider) -> Result<(), String> {
     let mut config = load(paths);
@@ -362,7 +404,7 @@ pub fn apply(paths: &Paths, to: Provider) -> Result<(), String> {
             }
             write_settings(paths, &settings)
         }
-        Provider::Minimax => Err("the global switch is GLM's only".into()),
+        Provider::Minimax | Provider::Deepseek => Err("the global switch is GLM's only".into()),
         Provider::Claude => {
             for name in MANAGED {
                 match config.saved.as_ref().and_then(|saved| saved.get(name)) {
@@ -409,6 +451,7 @@ pub fn disconnect(paths: &Paths, provider: Provider) -> Result<(), String> {
             config.default_glm = false;
         }
         Provider::Minimax => config.minimax.key.clear(),
+        Provider::Deepseek => config.deepseek.key.clear(),
     }
     save(paths, &config)?;
     if let Some(file) = session_file(provider) {
@@ -417,13 +460,16 @@ pub fn disconnect(paths: &Paths, provider: Provider) -> Result<(), String> {
     Ok(())
 }
 
-/// The provider whose model this is: `glm-…` — GLM, `MiniMax-…` — MiniMax, anything else — Claude.
+/// The provider whose model this is: `glm-…` — GLM, `MiniMax-…` — MiniMax, `deepseek-…` — DeepSeek, anything else —
+/// Claude.
 pub fn provider_of_model(model: &str) -> Provider {
     let model = model.to_ascii_lowercase();
     if model.starts_with("glm") {
         Provider::Glm
     } else if model.starts_with("minimax") {
         Provider::Minimax
+    } else if model.starts_with("deepseek") {
+        Provider::Deepseek
     } else {
         Provider::Claude
     }
@@ -434,6 +480,7 @@ pub fn provider_name(provider: Provider) -> &'static str {
         Provider::Claude => crate::i18n::t("models.claude"),
         Provider::Glm => crate::i18n::t("models.glm"),
         Provider::Minimax => crate::i18n::t("models.minimax"),
+        Provider::Deepseek => crate::i18n::t("models.deepseek"),
     }
 }
 
@@ -442,6 +489,7 @@ pub fn provider_key(provider: Provider) -> &'static str {
         Provider::Claude => "claude",
         Provider::Glm => "glm",
         Provider::Minimax => "minimax",
+        Provider::Deepseek => "deepseek",
     }
 }
 
@@ -450,6 +498,7 @@ pub fn provider_from_key(key: &str) -> Option<Provider> {
         "claude" => Some(Provider::Claude),
         "glm" => Some(Provider::Glm),
         "minimax" => Some(Provider::Minimax),
+        "deepseek" => Some(Provider::Deepseek),
         _ => None,
     }
 }
@@ -458,12 +507,15 @@ pub fn provider_from_key(key: &str) -> Option<Provider> {
 const GLM_SESSION: &str = "glm-session.json";
 /// The settings file MiniMax sessions are started with.
 const MINIMAX_SESSION: &str = "minimax-session.json";
+/// The settings file DeepSeek sessions are started with.
+const DEEPSEEK_SESSION: &str = "deepseek-session.json";
 
 fn session_file(provider: Provider) -> Option<&'static str> {
     match provider {
         Provider::Claude => None,
         Provider::Glm => Some(GLM_SESSION),
         Provider::Minimax => Some(MINIMAX_SESSION),
+        Provider::Deepseek => Some(DEEPSEEK_SESSION),
     }
 }
 
@@ -477,7 +529,11 @@ pub fn write_session(paths: &Paths, provider: Provider) -> Result<PathBuf, Strin
     if !config.connected(provider) {
         return Err("no key".into());
     }
-    let vars = if provider == Provider::Glm { glm_env(&config) } else { minimax_env(&config) };
+    let vars = match provider {
+        Provider::Glm => glm_env(&config),
+        Provider::Deepseek => deepseek_env(&config),
+        _ => minimax_env(&config),
+    };
     let mut settings: Value = serde_json::from_str(crate::sessions::SHARED_CHECKOUT[1]).unwrap_or_else(|_| json!({}));
     let env: Map<String, Value> = vars.into_iter().map(|(name, value)| (name.to_string(), Value::String(value))).collect();
     settings["env"] = Value::Object(env);
@@ -492,14 +548,16 @@ pub fn write_session(paths: &Paths, provider: Provider) -> Result<PathBuf, Strin
 pub fn session_flag(paths: &Paths, provider: Provider) -> Result<String, String> {
     match provider {
         Provider::Claude => Ok(crate::sessions::SHARED_CHECKOUT[1].to_string()),
-        Provider::Glm | Provider::Minimax => write_session(paths, provider).map(|path| path.to_string_lossy().into_owned()),
+        Provider::Glm | Provider::Minimax | Provider::Deepseek => {
+            write_session(paths, provider).map(|path| path.to_string_lossy().into_owned())
+        }
     }
 }
 
 /// Keep the session files in step with the saved keys and models (sessions read them when they start).
 pub fn refresh_sessions(paths: &Paths) {
     let config = load(paths);
-    for provider in [Provider::Glm, Provider::Minimax] {
+    for provider in [Provider::Glm, Provider::Minimax, Provider::Deepseek] {
         let file = session_file(provider).expect("not Claude");
         if paths.app.join(file).exists() || config.connected(provider) {
             let _ = write_session(paths, provider);
@@ -582,6 +640,30 @@ pub fn check_minimax_key(key: &str) -> KeyCheck {
         .content_type("application/json")
         .send(body);
     classify_trial(request.map(|response| response.status().as_u16()))
+}
+
+/// Whether DeepSeek will work with the key. Blocking — run it in the background. The account's balance is asked with
+/// the key: 401 — a wrong key; `is_available: false` — nothing to pay with (every request would get 402). Nothing is
+/// charged for the question.
+pub fn check_deepseek_key(key: &str) -> KeyCheck {
+    let request = check_agent().get(DEEPSEEK_BALANCE_URL).header("Authorization", format!("Bearer {}", key.trim()));
+    let Ok(mut response) = request.call() else {
+        return KeyCheck::Offline;
+    };
+    let status = response.status().as_u16();
+    if status != 200 {
+        return classify::<()>(Ok(status));
+    }
+    let body = response.body_mut().read_to_string().ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    deepseek_verdict(body.as_ref())
+}
+
+/// What the balance answer says about the key: `is_available: false` — nothing to pay with; otherwise it works.
+fn deepseek_verdict(body: Option<&Value>) -> KeyCheck {
+    match body.and_then(|body| body.get("is_available")).and_then(Value::as_bool) {
+        Some(false) => KeyCheck::NoBalance,
+        _ => KeyCheck::Valid,
+    }
 }
 
 /// The verdict of the trial request. Two answers are about the key: a refusal to charge it, and a refusal of the key
@@ -719,6 +801,42 @@ mod tests {
     fn live_minimax_key_check() {
         let Ok(key) = std::env::var("PULT_MINIMAX_KEY") else { return };
         println!("{:?}", check_minimax_key(&key));
+    }
+
+    #[test]
+    fn a_deepseek_project_gets_flash() {
+        let paths = scratch("deepseek");
+        assert!(session_flag(&paths, Provider::Deepseek).is_err(), "no key — no DeepSeek");
+        let mut config = load(&paths);
+        config.deepseek.key = " ds-test ".into();
+        save(&paths, &config).unwrap();
+        let flag = session_flag(&paths, Provider::Deepseek).unwrap();
+        assert!(flag.ends_with(DEEPSEEK_SESSION));
+        let written: Value = serde_json::from_str(&fs::read_to_string(&flag).unwrap()).unwrap();
+        let env = &written["env"];
+        assert_eq!(env["ANTHROPIC_BASE_URL"], "https://api.deepseek.com/anthropic");
+        assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], "ds-test");
+        assert_eq!(env["ANTHROPIC_MODEL"], "deepseek-flash[1m]");
+        assert_eq!(env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "deepseek-flash[1m]");
+        assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "deepseek-flash");
+        assert_eq!(env["CLAUDE_CODE_SUBAGENT_MODEL"], "deepseek-flash");
+        assert_eq!(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "786432");
+        assert_eq!(written["worktree"]["bgIsolation"], "none", "sessions of a project share the checkout");
+        assert_eq!(provider_of_model("deepseek-flash[1m]"), Provider::Deepseek);
+        assert_eq!(provider_from_key(provider_key(Provider::Deepseek)), Some(Provider::Deepseek));
+        disconnect(&paths, Provider::Deepseek).unwrap();
+        assert!(!paths.app.join(DEEPSEEK_SESSION).exists());
+        assert!(!load(&paths).connected(Provider::Deepseek));
+        assert_eq!(deepseek_verdict(Some(&json!({"is_available": false}))), KeyCheck::NoBalance);
+        assert_eq!(deepseek_verdict(Some(&json!({"is_available": true}))), KeyCheck::Valid);
+    }
+
+    /// `PULT_DEEPSEEK_KEY=<key>` — the real DeepSeek. Prints the verdict, never the key.
+    #[test]
+    #[ignore]
+    fn live_deepseek_key_check() {
+        let Ok(key) = std::env::var("PULT_DEEPSEEK_KEY") else { return };
+        println!("{:?}", check_deepseek_key(&key));
     }
 
     #[test]

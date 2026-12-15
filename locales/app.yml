@@ -1759,6 +1759,9 @@ models:
   minimax:
     en: "MiniMax"
     ru: "MiniMax"
+  deepseek:
+    en: "DeepSeek"
+    ru: "DeepSeek"
   plan_title:
     en: "GLM plan"
     ru: "Тариф GLM"
@@ -1825,6 +1828,9 @@ models:
   cmd_to_minimax:
     en: "This project: switch to MiniMax"
     ru: "Этот проект — на MiniMax"
+  cmd_to_deepseek:
+    en: "This project: switch to DeepSeek"
+    ru: "Этот проект — на DeepSeek"
   cmd_to_claude:
     en: "This project: switch to Claude"
     ru: "Этот проект — на Claude"
@@ -1912,6 +1918,36 @@ models:
   mm_key_placeholder:
     ru: Ключ M Plan из кабинета MiniMax
     en: M Plan key from your MiniMax account
+  ds_group:
+    ru: DeepSeek
+    en: DeepSeek
+  ds_off_hint:
+    ru: Модели DeepSeek для отдельных проектов. Нужен API-ключ с платформы DeepSeek и деньги на балансе.
+    en: DeepSeek models for the projects you choose. Needs an API key from the DeepSeek Platform and money on its balance.
+  ds_keys_link:
+    ru: Открыть ключи DeepSeek
+    en: Open DeepSeek API keys
+  ds_connect:
+    ru: Подключить DeepSeek…
+    en: Connect DeepSeek…
+  ds_disconnect:
+    ru: Отключить DeepSeek…
+    en: Disconnect DeepSeek…
+  ds_key_placeholder:
+    ru: API-ключ DeepSeek
+    en: DeepSeek API key
+  ds_key_empty:
+    ru: Вставьте API-ключ с платформы DeepSeek
+    en: Paste an API key from the DeepSeek Platform
+  ds_key_offline:
+    ru: Нет связи с DeepSeek — ключ сохранён
+    en: Can’t reach DeepSeek — key saved
+  ds_key_no_balance:
+    ru: Ключ подходит, но на балансе DeepSeek нет денег — пополните его и проверьте ключ снова.
+    en: The key works, but the DeepSeek balance is empty — top it up and check the key again.
+  ds_model_hint:
+    ru: deepseek-flash для всех ролей и помощников · контекст 1M · картинки
+    en: deepseek-flash for every role and subagent · 1M context · images
   mm_key_empty:
     ru: Вставьте ключ M Plan из кабинета MiniMax
     en: Paste the M Plan key from your MiniMax account

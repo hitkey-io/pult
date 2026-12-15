@@ -57,6 +57,7 @@ mod actions {
             UseClaude,
             UseGlm,
             UseMinimax,
+            UseDeepseek,
             OpenModels,
             OpenPalette,
             TerminalTab,
