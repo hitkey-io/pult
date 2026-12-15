@@ -10,15 +10,15 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{
     ActiveTheme as _, Collapsible, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, Theme, ThemeMode,
     TitleBar, WindowExt as _,
     accordion::Accordion,
-    button::{Button, ButtonGroup, ButtonVariant, ButtonVariants as _},
+    button::{Button, ButtonVariant, ButtonVariants as _},
     h_flex,
     kbd::Kbd,
     menu::{DropdownMenu as _, PopupMenuItem},
+    select::{Select, SelectEvent, SelectItem, SelectState},
     notification::Notification,
     radio::Radio,
     resizable::{h_resizable, resizable_panel},
@@ -150,6 +150,11 @@ pub struct Workspace {
     /// The same for MiniMax.
     minimax_key: bool,
     deepseek_key: bool,
+    /// The session panel's choice of models (`Select`): the current project's provider; its items are greyed out
+    /// for providers without a key.
+    models_select: Entity<SelectState<ModelChoices>>,
+    /// The project, provider and items the Select was last set to, so a frame doesn't fight the user's choice.
+    models_select_for: Option<(String, crate::models::Provider, Vec<bool>)>,
 
     /// The running `claude` processes, Pult's and others', from the live registry (`sessions::agents_from_live`).
     agents: Vec<Agent>,
@@ -260,6 +265,16 @@ impl Workspace {
         }
         let font_size = store.terminal_font_size();
         let terminal = cx.new(|cx| Terminal::new(font_size, cx));
+        let models_select = cx.new(|cx| SelectState::new(model_choices(&[true; 4]), None, window, cx));
+        cx.subscribe_in(&models_select, window, |this, _, event: &SelectEvent<ModelChoices>, window, cx| {
+            let SelectEvent::Confirm(Some(provider)) = event else { return };
+            let Some(id) = this.current().map(|project| project.id().to_string()) else { return };
+            this.switch_project_provider(&id, *provider, false, window, cx);
+            // Refused or asked first: the Select goes back to what the project actually uses.
+            this.models_select_for = None;
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&terminal, |this, _, event: &FontSizeChanged, _| {
             this.store.set_terminal_font_size(event.0);
         })
@@ -307,6 +322,8 @@ impl Workspace {
             glm_key: false,
             minimax_key: false,
             deepseek_key: false,
+            models_select,
+            models_select_for: None,
             agents: Vec::new(),
             agents_loaded: false,
             polling: false,
@@ -4890,23 +4907,9 @@ impl Workspace {
         use crate::models::Provider;
         let muted = cx.theme().muted_foreground;
         let provider = self.provider_of(project);
-        let workspace = cx.entity().downgrade();
-        let id = project.id().to_string();
         const ALL: [Provider; 4] = [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek];
-        // A handler on each button, not on the group: the group's handler runs on mouse clicks only.
-        let mut group = ButtonGroup::new("session-models").outline().xsmall().disabled(starting);
-        for each in ALL {
-            let (workspace, id) = (workspace.clone(), id.clone());
-            group = group.child(
-                Button::new(SharedString::from(format!("session-models-{}", crate::models::provider_key(each))))
-                    .label(crate::models::provider_name(each))
-                    .selected(provider == each)
-                    .disabled(starting || (!self.connected(each) && provider != each))
-                    .on_click(move |_, window, cx| {
-                        let _ = workspace.update(cx, |this, cx| this.switch_project_provider(&id, each, false, window, cx));
-                    }),
-            );
-        }
+        // A Select (Design Guides: a longer set of choices): a row of four buttons doesn't fit the panel.
+        let group = Select::new(&self.models_select).xsmall().disabled(starting).menu_width(px(160.));
         let missing = ALL.iter().any(|each| !self.connected(*each) && provider != *each);
         let note: Option<SharedString> = if starting {
             Some(t("models.row_restarting").into())
@@ -4937,6 +4940,27 @@ impl Workspace {
                 )
             })
             .into_any_element()
+    }
+
+    /// Keep the models Select on the current project's provider and its items' availability in step with the keys.
+    fn sync_models_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::models::Provider;
+        let Some(project) = self.current().cloned() else { return };
+        let provider = self.provider_of(&project);
+        let available: Vec<bool> =
+            [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek].iter().map(|each| self.connected(*each) || *each == provider).collect();
+        let items_changed = self.models_select_for.as_ref().is_none_or(|(_, _, items)| *items != available);
+        let want = (project.id().to_string(), provider, available.clone());
+        if self.models_select_for.as_ref() == Some(&want) {
+            return;
+        }
+        self.models_select_for = Some(want);
+        self.models_select.update(cx, |state, cx| {
+            if items_changed {
+                state.set_items(model_choices(&available), window, cx);
+            }
+            state.set_selected_value(&provider, window, cx);
+        });
     }
 
     fn render_bound(&self, project: &Project, session: &str, activity: Option<Activity>, cx: &mut Context<Self>) -> AnyElement {
@@ -5685,6 +5709,7 @@ impl Render for Workspace {
                 }
             });
         }
+        self.sync_models_select(window, cx);
         let placeholder = self.render_placeholder(cx);
         // A placeholder is in place of the terminal but focus stayed on it (it isn't on screen) — button commands
         // and keys then go nowhere. Focus the window.
@@ -5764,4 +5789,37 @@ impl Render for Workspace {
                     ),
             )
     }
+}
+
+/// A provider in the models Select: its name, and whether it can be chosen here (a key is saved).
+#[derive(Clone)]
+pub(crate) struct ModelChoice {
+    provider: crate::models::Provider,
+    available: bool,
+}
+
+impl SelectItem for ModelChoice {
+    type Value = crate::models::Provider;
+
+    fn title(&self) -> SharedString {
+        crate::models::provider_name(self.provider).into()
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.provider
+    }
+
+    fn disabled(&self) -> bool {
+        !self.available
+    }
+}
+
+/// The four providers, in the order of Settings → Models.
+pub(crate) type ModelChoices = gpui_kit::component::select::SearchableVec<ModelChoice>;
+
+/// The four providers, in the order of Settings → Models; `available[i]` — the provider can be chosen here.
+fn model_choices(available: &[bool]) -> ModelChoices {
+    use crate::models::Provider;
+    let all = [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek];
+    ModelChoices::new(all.into_iter().zip(available.iter().copied()).map(|(provider, available)| ModelChoice { provider, available }).collect::<Vec<_>>())
 }

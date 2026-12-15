@@ -10,14 +10,14 @@ use gpui_kit::component::{
     progress::Progress,
     h_flex,
     alert::Alert,
-    input::{Input, InputEvent, InputState, OtpEvent, OtpInput, OtpState},
+    input::{Escape as InputEscape, Input, InputEvent, InputState, OtpEvent, OtpInput, OtpState},
     label::Label,
     setting::{NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings},
     spinner::Spinner,
     v_flex,
 };
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _, IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
     Styled as _, Subscription, WeakEntity, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px, size,
 };
 use gpui_kit::assets::IconName as AssetIcon;
@@ -1418,6 +1418,36 @@ impl SettingsView {
         SettingPage::new(t("lsp.page")).icon(Icon::new(AssetIcon::SquareTerminal)).group(group)
     }
 
+    /// "Save" and Esc for a provider's key row: save = commit and check; Esc = put the saved key back in the field.
+    fn key_actions(&self, id: &'static str, saved: String, provider: models::Provider, cx: &mut Context<Self>) -> KeyActions {
+        let view = cx.entity().downgrade();
+        let save = {
+            let view = view.clone();
+            std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |this, cx| match provider {
+                    models::Provider::Minimax => this.minimax_key_commit(true, cx),
+                    models::Provider::Deepseek => this.deepseek_key_commit(true, cx),
+                    _ => this.models_key_commit(true, cx),
+                });
+            }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
+        };
+        let revert = {
+            let saved = saved.clone();
+            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |this, cx| {
+                    let field = match provider {
+                        models::Provider::Minimax => this.models.mm_key.clone(),
+                        models::Provider::Deepseek => this.models.ds_key.clone(),
+                        _ => this.models.key.clone(),
+                    };
+                    field.update(cx, |key, cx| key.set_value(saved.clone(), window, cx));
+                    cx.notify();
+                });
+            }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
+        };
+        KeyActions { id, saved, save, revert }
+    }
+
     fn models_page(&self, cx: &mut Context<Self>) -> SettingPage {
         let workspace = self.workspace.clone();
         let view = cx.entity().downgrade();
@@ -1479,6 +1509,7 @@ impl SettingsView {
             self.models.key.clone(),
             self.models.check,
             KeyNotes { empty: t("models.key_empty"), offline: t("models.key_offline"), no_balance: None },
+            self.key_actions("models-glm-key", config.key.clone(), models::Provider::Glm, cx),
             cx,
         );
 
@@ -1515,7 +1546,7 @@ impl SettingsView {
                 .item(small_item)
                 .item(SettingItem::render(move |_, _, _| {
                     h_flex().w_full().justify_end().child(
-                        Button::new("models-disconnect").outline().danger().label(t("models.disconnect")).on_click(disconnect.clone()),
+                        Button::new("models-disconnect").label(t("models.disconnect")).on_click(disconnect.clone()),
                     )
                 }));
         } else if connecting {
@@ -1579,6 +1610,7 @@ impl SettingsView {
                 offline: t("models.mm_key_offline"),
                 no_balance: Some((t("models.mm_key_no_balance"), t("models.mm_plan_link"), models::MINIMAX_PLAN_URL)),
             },
+            self.key_actions("models-mm-key", config.minimax.key.clone(), models::Provider::Minimax, cx),
             cx,
         );
         if mm_connected {
@@ -1602,8 +1634,6 @@ impl SettingsView {
                 .item(SettingItem::render(move |_, _, _| {
                     h_flex().w_full().justify_end().child(
                         Button::new("models-mm-disconnect")
-                            .outline()
-                            .danger()
                             .label(t("models.mm_disconnect"))
                             .on_click(disconnect.clone()),
                     )
@@ -1672,6 +1702,7 @@ impl SettingsView {
                 offline: t("models.ds_key_offline"),
                 no_balance: Some((t("models.ds_key_no_balance"), t("models.ds_keys_link"), models::DEEPSEEK_KEYS_URL)),
             },
+            self.key_actions("models-ds-key", config.deepseek.key.clone(), models::Provider::Deepseek, cx),
             cx,
         );
         if ds_connected {
@@ -1695,8 +1726,6 @@ impl SettingsView {
                 .item(SettingItem::render(move |_, _, _| {
                     h_flex().w_full().justify_end().child(
                         Button::new("models-ds-disconnect")
-                            .outline()
-                            .danger()
                             .label(t("models.ds_disconnect"))
                             .on_click(disconnect.clone()),
                     )
@@ -1973,13 +2002,28 @@ struct KeyNotes {
 }
 
 /// The "API key" row of a provider: the masked field and a line saying where its check stands.
-fn key_row(key: Entity<InputState>, check: Check, notes: KeyNotes, cx: &App) -> SettingItem {
-    let has_key = !key.read(cx).value().trim().is_empty();
+/// What the row's "Save" does, and what Esc / "Cancel" puts back (the saved key).
+struct KeyActions {
+    id: &'static str,
+    saved: String,
+    save: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
+    revert: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+fn key_row(key: Entity<InputState>, check: Check, notes: KeyNotes, actions: KeyActions, cx: &App) -> SettingItem {
+    let value = key.read(cx).value().trim().to_string();
+    let has_key = !value.is_empty();
+    // The field holds something other than what is saved: it isn't in effect until "Save" (or Enter). After a refused
+    // key the saved one is empty and the field still holds the refused key — "Save" stays to try again.
+    let edited = value != actions.saved.trim() && has_key;
+    let checking = check == Check::Checking;
     SettingItem::render(move |_, _, cx| {
         let muted = cx.theme().muted_foreground;
         // The line of the state, and the page to take the key from where the row asks for one.
         let (line, page) = match (check, notes.no_balance) {
             (Check::Checking, _) => (t("models.key_checking"), None),
+            // Typed but not saved: say so, and how to save or put the saved key back.
+            (Check::Idle | Check::Ok | Check::Offline, _) if edited => (t("models.key_unsaved"), None),
             (Check::Ok, _) => (t("models.key_ok"), None),
             (Check::Rejected, _) | (Check::NoBalance, None) => (t("models.key_rejected"), None),
             (Check::Offline, _) => (notes.offline, None),
@@ -2010,7 +2054,28 @@ fn key_row(key: Entity<InputState>, check: Check, notes: KeyNotes, cx: &App) -> 
                         ),
                 ),
             )
-            .child(div().w(px(200.)).flex_shrink_0().child(Input::new(&key)))
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .items_center()
+                    .on_action({
+                        let revert = actions.revert.clone();
+                        move |_: &InputEscape, window, cx| revert(window, cx)
+                    })
+                    .child(div().w(px(200.)).child(Input::new(&key)))
+                    .when(edited || checking, |row| {
+                        let save = actions.save.clone();
+                        row.child(
+                            Button::new(SharedString::from(format!("{}-save", actions.id)))
+                                .primary()
+                                .label(t("models.key_save"))
+                                .loading(checking)
+                                .disabled(checking)
+                                .on_click(move |_, window, cx| save(window, cx)),
+                        )
+                    }),
+            )
     })
 }
 
@@ -2294,8 +2359,11 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
                 state
             });
             subscriptions.push(cx.subscribe_in(&key, window, |this: &mut SettingsView, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    this.models_key_commit(false, cx);
+                // Saved only on purpose — Enter or "Save" — never by leaving the field.
+                match event {
+                    InputEvent::PressEnter { .. } => this.models_key_commit(false, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
                 }
             }));
             let saved_mm = models::load(&crate::sync::Paths::real()).minimax.key;
@@ -2312,19 +2380,28 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
                 state
             });
             subscriptions.push(cx.subscribe_in(&mm_key, window, |this: &mut SettingsView, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    this.minimax_key_commit(false, cx);
+                // Saved only on purpose — Enter or "Save" — never by leaving the field.
+                match event {
+                    InputEvent::PressEnter { .. } => this.minimax_key_commit(false, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
                 }
             }));
             let saved_ds = models::load(&crate::sync::Paths::real()).deepseek.key;
+            // For checking the layout: `PULT_DS_TYPED=1` — DeepSeek's field holds a key that isn't saved yet.
+            let ds_typed = std::env::var("PULT_DS_TYPED").is_ok().then(|| "sk-00000000000000000000000000000000".to_string());
             let ds_key = cx.new(|cx| {
-                let mut state = InputState::new(window, cx).placeholder(t("models.ds_key_placeholder")).default_value(saved_ds.clone());
+                let mut state =
+                    InputState::new(window, cx).placeholder(t("models.ds_key_placeholder")).default_value(ds_typed.unwrap_or(saved_ds.clone()));
                 state.set_masked(true, window, cx);
                 state
             });
             subscriptions.push(cx.subscribe_in(&ds_key, window, |this: &mut SettingsView, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    this.deepseek_key_commit(false, cx);
+                // Saved only on purpose — Enter or "Save" — never by leaving the field.
+                match event {
+                    InputEvent::PressEnter { .. } => this.deepseek_key_commit(false, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
                 }
             }));
             let mut view = SettingsView {
@@ -2339,7 +2416,7 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
                     mm_connecting: mm_check == Check::NoBalance,
                     ds_key,
                     ds_check: Check::Idle,
-                    ds_connecting: false,
+                    ds_connecting: std::env::var("PULT_DS_TYPED").is_ok(),
                     shell_env: false,
                 },
                 languages: LanguagesUi { statuses: None, busy: Default::default(), errors: Default::default() },

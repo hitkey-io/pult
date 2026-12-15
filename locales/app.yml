@@ -1921,6 +1921,12 @@ models:
   ds_group:
     ru: DeepSeek
     en: DeepSeek
+  key_save:
+    ru: Сохранить
+    en: Save
+  key_unsaved:
+    ru: Не сохранён
+    en: Not saved
   ds_off_hint:
     ru: Модели DeepSeek для отдельных проектов. Нужен API-ключ с платформы DeepSeek и деньги на балансе.
     en: DeepSeek models for the projects you choose. Needs an API key from the DeepSeek Platform and money on its balance.
@@ -1946,8 +1952,8 @@ models:
     ru: Ключ подходит, но на балансе DeepSeek нет денег — пополните его и проверьте ключ снова.
     en: The key works, but the DeepSeek balance is empty — top it up and check the key again.
   ds_model_hint:
-    ru: deepseek-flash для всех ролей и помощников · контекст 1M · картинки
-    en: deepseek-flash for every role and subagent · 1M context · images
+    ru: Для всех ролей и помощников · контекст 1M
+    en: For every role and subagent · 1M context
   mm_key_empty:
     ru: Вставьте ключ M Plan из кабинета MiniMax
     en: Paste the M Plan key from your MiniMax account
