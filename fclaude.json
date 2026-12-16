@@ -1,11 +1,10 @@
 {
-  "version": "2.1.332-217",
-  "sha256": "04e2ebfe00b2b9785b44eb141cfef9609b988e0cbc00d84688fa10dbe84ea2d4",
-  "size": 5362182,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-217/fclaude-macos.zip",
+  "version": "2.1.332-218",
+  "sha256": "bc39690962b02cb4cbd45aa61f2215b9ef523ac3588f7956cebb8055f41b3837",
+  "size": 5365330,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-218/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The plan approval dialog wraps its choices and the text typed into \"Tell Claude what to change\" at the window's edge, the next rows standing under the text, as Claude Code does. Before, a choice longer than the window and a typed line were cut off.",
-    "The dialog's footer ends with \"esc to cancel\" and shortens the plan file's path to fit one line; without a plan it shows \"enter to confirm · esc to cancel\"."
+    "A failed request is retried the way Claude Code does: the spinner row names the error and the wait with a countdown (\"API error · retrying in 1s · attempt 1/10\", then \"retrying…\"), ten tries, waits from about a second up to forty, and three overloaded answers in a row give up at once. Nothing of the retries is written into the transcript any more."
   ]
 }
