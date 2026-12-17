@@ -698,10 +698,9 @@ struct Head {
 }
 
 fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    crate::http::builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
-        .user_agent(concat!("pult/", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }
@@ -1486,12 +1485,11 @@ fn decide(remote: &Remote, path: &Path, cached: Option<&Entry>) -> Fetch {
 
 /// Connection for receiving: a transcript can be hundreds of megabytes, a global timeout won't do.
 fn download_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+    crate::http::builder()
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(120)))
         .timeout_per_read(Some(Duration::from_secs(120)))
         .http_status_as_error(false)
-        .user_agent(concat!("pult/", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }

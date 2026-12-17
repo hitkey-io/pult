@@ -38,7 +38,9 @@ The window "Update Pult to …?" lists what is new and says that Pult will close
 
 1. **Asks again for the newest version.** One published since the last check is the one installed.
 2. **Downloads** the installer to `~/Library/Caches/pult/update/`, computing the sha256 on the way. A mismatch
-   discards the file. **Cancel** stops the download.
+   discards the file. **Cancel** stops the download. The server's certificate is checked by macOS; a certificate
+   macOS doesn't trust is reported as such, not as a broken download (see
+   [Network connections and certificates](network-connections.md)).
 3. **Verifies.** Pult mounts the installer, copies `Pult.app` next to the installed app as `.Pult-update.app`, and
    checks that:
    - `codesign --verify --deep --strict` passes;

@@ -924,6 +924,9 @@ update:
   download_was_interrupted_check_your:
     en: "The download was interrupted. Check your network connection."
     ru: "Загрузка оборвалась. Проверьте подключение к сети."
+  certificate_not_trusted:
+    en: "macOS didn’t trust the certificate of %{host}. Security software that inspects HTTPS may need its root certificate trusted in Keychain Access."
+    ru: "macOS не доверяет сертификату %{host}. Если HTTPS проверяет защита или антивирус, её корневой сертификат должен быть доверенным в «Связке ключей»."
   downloaded_file_doesn_t_match:
     en: "The downloaded file doesn’t match the one on the server. Try again."
     ru: "Скачанный файл не совпал с тем, что на сервере. Попробуйте ещё раз."
@@ -2471,6 +2474,9 @@ fclaude:
   fail_interrupted:
     en: "The download broke off. Nothing was installed — try again."
     ru: "Скачивание оборвалось. Ничего не установлено — попробуйте ещё раз."
+  fail_certificate:
+    en: "macOS didn’t trust the download server’s certificate. Security software that inspects HTTPS may need its root certificate trusted in Keychain Access. Nothing was installed."
+    ru: "macOS не доверяет сертификату сервера загрузки. Если HTTPS проверяет защита или антивирус, её корневой сертификат должен быть доверенным в «Связке ключей». Ничего не установлено."
   fail_mismatch:
     en: "The downloaded file doesn't match the published one. Nothing was installed — try again."
     ru: "Скачанный файл не совпал с опубликованным. Ничего не установлено — попробуйте ещё раз."

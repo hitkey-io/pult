@@ -133,7 +133,10 @@ Pult installs its own copy and never uses another one:
 
 1. It reads the description of the newest build from `https://pult.hitkey.io/fclaude.json`. Only a build served over
    HTTPS with a SHA-256 checksum is accepted.
-2. It downloads the archive, checks the checksum, unpacks it with `ditto` and clears its extended attributes.
+2. It downloads the archive, checks the checksum, unpacks it with `ditto` and clears its extended attributes. The
+   download server's certificate is checked by macOS (see
+   [Network connections and certificates](network-connections.md)); a refused certificate is reported separately
+   from a broken download.
 3. It runs the program with `--version`. If it does not answer successfully within about five seconds, nothing is
    installed.
 4. It renames the program into `fclaude/fclaude` in Pult's data folder and writes the version into

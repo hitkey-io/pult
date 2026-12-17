@@ -2203,6 +2203,7 @@ fn fclaude_failure(failure: fclaude::Failure) -> &'static str {
     match failure {
         fclaude::Failure::NoNetwork => t("fclaude.fail_network"),
         fclaude::Failure::Interrupted => t("fclaude.fail_interrupted"),
+        fclaude::Failure::Certificate => t("fclaude.fail_certificate"),
         fclaude::Failure::Mismatch => t("fclaude.fail_mismatch"),
         fclaude::Failure::Disk => t("fclaude.fail_disk"),
         fclaude::Failure::WontRun => t("fclaude.fail_wont_run"),

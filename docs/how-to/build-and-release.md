@@ -16,7 +16,8 @@ How installed copies find and verify updates is explained in [How Pult updates i
 
 - macOS 14 or newer with Xcode installed: the scripts use `xcrun actool`, `codesign`, `hdiutil` and, for releases,
   `xcrun notarytool` and `xcrun stapler`.
-- Rust with Cargo. The package is `pult`, edition 2024; the version is `version` in `Cargo.toml`.
+- Rust with Cargo. The package is `pult`, edition 2024; the version is `version` in `Cargo.toml`. HTTP goes through
+  `ureq` with its `platform-verifier` feature, so the build links the macOS certificate verifier.
 - For a release that others can install:
   - a Developer ID Application certificate in your login keychain;
   - a notarytool profile, stored once with `xcrun notarytool store-credentials <profile>`;

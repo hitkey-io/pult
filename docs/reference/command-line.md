@@ -127,4 +127,7 @@ See [How Pult updates itself](../explanation/updates.md).
 | `pult update check` | Print the newest version and its size, or that you have the latest |
 | `pult update install` | Download, verify and install the newest version. The swap waits only for this process to exit, so quit a running Pult first. |
 
+When a check or download fails, `pult update` prints the reason — including a certificate that macOS didn't trust —
+and the error is also written to `network.log` (see [Data files](data-files.md)).
+
 Exit code: 0 on success, 1 on an error or an unknown command.

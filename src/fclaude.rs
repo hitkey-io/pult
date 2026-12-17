@@ -138,6 +138,8 @@ pub enum Failure {
     NoNetwork,
     /// The download broke off.
     Interrupted,
+    /// The download server's certificate wasn't trusted (macOS refused it).
+    Certificate,
     /// What came isn't what was published.
     Mismatch,
     /// Couldn't write into Pult's folder (no space, no rights).
@@ -148,12 +150,11 @@ pub enum Failure {
 }
 
 fn agent(timeout: Option<Duration>) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    crate::http::builder()
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_global(timeout)
         .timeout_per_read(Some(Duration::from_secs(120)))
         .http_status_as_error(false)
-        .user_agent(concat!("pult/", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }
@@ -165,7 +166,10 @@ pub fn parse_build(text: &str) -> Option<Build> {
 
 /// The newest published build.
 pub fn latest() -> Result<Build, Failure> {
-    let mut response = agent(Some(Duration::from_secs(30))).get(MANIFEST).call().map_err(|_| Failure::NoNetwork)?;
+    let mut response = agent(Some(Duration::from_secs(30))).get(MANIFEST).call().map_err(|error| {
+        crate::http::log_failure("fclaude manifest", MANIFEST, &error);
+        if crate::http::is_certificate(&error) { Failure::Certificate } else { Failure::NoNetwork }
+    })?;
     if response.status().as_u16() != 200 {
         return Err(Failure::NoNetwork);
     }
@@ -194,7 +198,10 @@ pub fn install(data: &Path, build: &Build, received: &AtomicU64, cancel: &Atomic
 
 fn install_into(work: &Path, data: &Path, build: &Build, received: &AtomicU64, cancel: &AtomicBool) -> Result<(), Failure> {
     let zip = work.join("fclaude.zip");
-    let mut response = agent(None).get(&build.url).call().map_err(|_| Failure::Interrupted)?;
+    let mut response = agent(None).get(&build.url).call().map_err(|error| {
+        crate::http::log_failure("fclaude download", &build.url, &error);
+        if crate::http::is_certificate(&error) { Failure::Certificate } else { Failure::Interrupted }
+    })?;
     if response.status().as_u16() != 200 {
         return Err(Failure::Interrupted);
     }

@@ -14,7 +14,7 @@ alacritty_terminal = "0.26"
 # The poll types of `alacritty_terminal`'s PTY interface (`EventedReadWrite`); the same version it uses.
 polling = "3.11.0"
 futures = "0.3.34"
-ureq = "3"
+ureq = { version = "3", features = ["platform-verifier"] }
 zstd = "0.14.4"
 sha2 = "0.11.1"
 sys-locale = "0.3"

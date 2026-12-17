@@ -166,12 +166,11 @@ pub fn newer(a: &str, b: &str) -> bool {
 // ───────────────────────── server ─────────────────────────
 
 fn agent(timeout: Option<Duration>) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    crate::http::builder()
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_global(timeout)
         .timeout_per_read(Some(Duration::from_secs(120)))
         .http_status_as_error(false)
-        .user_agent(concat!("pult/", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }
@@ -191,7 +190,10 @@ fn parse_release(text: &str) -> Option<Release> {
 
 /// A newer published version, if any.
 fn latest() -> Result<Option<Release>, String> {
-    let mut response = agent(Some(Duration::from_secs(30))).get(UPDATES).call().map_err(|_| no_network())?;
+    let mut response = agent(Some(Duration::from_secs(30))).get(UPDATES).call().map_err(|error| {
+        crate::http::log_failure("update check", UPDATES, &error);
+        if crate::http::is_certificate(&error) { tr!("update.certificate_not_trusted", host = crate::http::host(UPDATES)) } else { no_network() }
+    })?;
     match response.status().as_u16() {
         200 => {}
         404 => return Ok(None),
@@ -213,7 +215,14 @@ fn download(release: &Release, received: &AtomicU64, cancel: &AtomicBool) -> Res
     let mut response = agent(None)
         .get(&release.url)
         .call()
-        .map_err(|_| t("update.couldn_t_download_update_check").to_string())?;
+        .map_err(|error| {
+            crate::http::log_failure("update download", &release.url, &error);
+            if crate::http::is_certificate(&error) {
+                tr!("update.certificate_not_trusted", host = crate::http::host(&release.url))
+            } else {
+                t("update.couldn_t_download_update_check").to_string()
+            }
+        })?;
     if response.status().as_u16() != 200 {
         return Err(t("update.server_didn_t_send_update").into());
     }

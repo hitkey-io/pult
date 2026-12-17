@@ -164,7 +164,7 @@ An experimental stand-in for Claude Code's terminal program. See
 | Item | What it does |
 |------|--------------|
 | Not installed / Version | The newest published version and its size, the installed version, or the download in progress with **Cancel**. |
-| Install / Update / Install again / Retry | Downloads, checks and installs the newest build. |
+| Install / Update / Install again / Retry | Downloads, checks and installs the newest build. A failure names its cause under the row: no network, the download broke off, the server's certificate wasn't trusted by macOS, the file didn't match, no space, or the program didn't start. |
 | Start sessions through Fuck Claude | Starts Pult's sessions through Fuck Claude. Shown once it is installed; unavailable while the build is older than `2.1.332-159`. Turning it on or off restarts running sessions. |
 | Remove… | After confirmation, removes Pult's copy. Sessions on it restart through Claude Code. Fuck Claude's settings (`~/.forgecode`) stay. |
 

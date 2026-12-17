@@ -45,6 +45,7 @@ See [Models](../explanation/models.md).
 | `sync-state.json` | What the server has accepted and what was received from it. A cache: the server is the source of truth |
 | `sync-status.json` | When everything last got through, the last error, bytes sent and received, files skipped, conflicts |
 | `sync.log`, `sync.log.old` | Errors of sending and receiving. Over 1 MB the log is renamed to `sync.log.old` and starts over |
+| `network.log`, `network.log.old` | Failed downloads of updates and Fuck Claude builds: time, what was fetched, the host and the error as it came. Over 1 MB the log is renamed to `network.log.old` and starts over |
 | `sync.lock`, `pull.lock` | Locks, so that only one sender and one receiver run at a time |
 | `shared/projects-<computer>.json` | Each computer's projects snapshot: projects, removed projects, computer name, presence, deleted sessions |
 | `shared/docs-<computer>.json` | Each computer's changes of the documentation mode's list of repositories |

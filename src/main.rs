@@ -13,6 +13,7 @@ mod docmode;
 mod docs_standard;
 mod exit;
 mod fclaude;
+mod http;
 mod journal;
 mod lsp;
 mod memory;
