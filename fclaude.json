@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-223",
-  "sha256": "f39a706408db0130e27c4df74b1afa2236c157f7ce8c8a240ae066572e8511ef",
-  "size": 5399370,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-223/fclaude-macos.zip",
+  "version": "2.1.332-224",
+  "sha256": "a1df5bcad1b43b7cb6f1d82157fd832b852124b20dcf94e10bc84f49d02ccb2f",
+  "size": 5415779,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-224/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "/plugin: installing a plugin from Discover at the commit the Anthropic Directory pins (git fetch into ~/.claude/plugins/cache/anthropic-plugin-directory/, installed_plugins.json record and enabledPlugins in the settings file of the chosen scope); the directory refreshes in the background with the \"Loading plugins…\" screen meanwhile; Uninstall removes a plugin on close and marks its cache folder .orphaned_at; the built-in plugin's own page; Mark for update / Update now refuse a local marketplace plugin with the original's words; the Add marketplace screen adds a folder or a git repository."
+    "/design-login opens the program's own design-system sign-in dialog as Claude Code 2.1.345 draws it: the Claude Design OAuth request with a code to paste, the pasted <code>#<state> exchanged for tokens and kept under designOauth in the credentials item beside the Claude Code sign-in; Esc says \"Design login cancelled.\" The installed claude is not started for it."
   ]
 }
