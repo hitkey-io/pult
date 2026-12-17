@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-224",
-  "sha256": "a1df5bcad1b43b7cb6f1d82157fd832b852124b20dcf94e10bc84f49d02ccb2f",
-  "size": 5415779,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-224/fclaude-macos.zip",
+  "version": "2.1.332-225",
+  "sha256": "88f25949e055e7d24f424f3fa20f9abbbb67a58e26f0f77be5cbc84e688b959e",
+  "size": 5444543,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-225/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "/design-login opens the program's own design-system sign-in dialog as Claude Code 2.1.345 draws it: the Claude Design OAuth request with a code to paste, the pasted <code>#<state> exchanged for tokens and kept under designOauth in the credentials item beside the Claude Code sign-in; Esc says \"Design login cancelled.\" The installed claude is not started for it."
+    "Deferred tools and ToolSearch, as Claude Code 2.1.345 has them: the schemas of the deferred built-ins (EnterPlanMode, ExitPlanMode, EnterWorktree, ExitWorktree, NotebookEdit, SendMessage, TaskStop, WebFetch, WebSearch) and of every MCP tool stay out of the request and are named in the prompt; ToolSearch (select:, keywords, +required) answers with tool_reference blocks that load the tool for the rest of the conversation; the transcript keeps them for --resume, and the screen draws neither the call nor its result. ENABLE_TOOL_SEARCH=false sends every schema at the top as before; auto / auto:N decide by weight."
   ]
 }
