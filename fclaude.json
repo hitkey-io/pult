@@ -1,10 +1,11 @@
 {
-  "version": "2.1.332-220",
-  "sha256": "53494678563adb58d0165351c36a4cf2a3d5e9e27ca7f17220d45311f390c386",
-  "size": 5305461,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-220/fclaude-macos.zip",
+  "version": "2.1.332-221",
+  "sha256": "415dcbc6749e806f649ba4cdac06d4580c07620e7f31890989fad7b227f50bad",
+  "size": 5306131,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-221/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "Disable in this project in /mcp closes the server the session had connected: its process ends and its tools are neither offered nor callable any more, as Claude Code 2.1.345 closes it (the row turns to a disabled circle with no tool count); a connection still under way is dropped when it ends. Before, the process stayed in the pool until the session ended."
+    "The plan approval dialog outside the full screen is the same card as in the full screen, as Claude Code 2.1.345 draws it: the upper rule, \"Ready to code?\", the plan between dashed rules, the choices, the row naming esc to cancel, the closing rule with the session's name; the wheel scrolls the plan there too.",
+    "A Markdown heading in a reply or in the plan is followed by a blank row, as Claude Code 2.1.345 draws it."
   ]
 }
