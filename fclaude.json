@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-218",
-  "sha256": "bc39690962b02cb4cbd45aa61f2215b9ef523ac3588f7956cebb8055f41b3837",
-  "size": 5365330,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-218/fclaude-macos.zip",
+  "version": "2.1.332-219",
+  "sha256": "5692b0a642c64697ddb21195af6953e58188f478e6c5e5878f4fafe3c868eae0",
+  "size": 5310008,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-219/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "A failed request is retried the way Claude Code does: the spinner row names the error and the wait with a countdown (\"API error · retrying in 1s · attempt 1/10\", then \"retrying…\"), ten tries, waits from about a second up to forty, and three overloaded answers in a row give up at once. Nothing of the retries is written into the transcript any more."
+    "A request that fails for good ends as Claude Code 2.1.345 ends it: the row \"∷ API Error: …\" in italic, wrapped at the window's width less ten columns, the empty prompt carrying the original's hint (\"Resend your message to try again\", \"Once fixed, resend your message\", \"Run /rewind to go back\") until the next message, and the failure kept in the transcript as a synthetic answer (isApiErrorMessage, with the error's class beside it) that is drawn as the same row when the conversation is opened again and is never sent to the model. The words are the original's for a server answer, a rate limit (\"Request rejected (429) · …\"), a broken connection (\"Connection dropped (ECONNRESET). Check the gateway set in ANTHROPIC_BASE_URL, then try again.\"), a refused sign-in (\"Please run /login · …\"), an unknown model and a request that is too large. A 401 is tried again ten times as the original does; 403, 404, 413 and a too-long 400 are not tried again."
   ]
 }
