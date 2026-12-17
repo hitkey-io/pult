@@ -5,6 +5,8 @@ All notable changes to Pult are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-17
+
 ### Fixed
 
 - Fuck Claude builds and Pult updates download on a Mac whose security software inspects HTTPS with its own trusted root certificate: macOS now checks certificates instead of a list built into Pult. A certificate macOS doesn't trust is still refused, and the window now says so instead of "the download broke off".

@@ -1,0 +1,2 @@
+Fuck Claude builds and Pult updates now download on a Mac whose security software inspects HTTPS with its own trusted root certificate: macOS checks certificates instead of a list built into Pult
+A certificate macOS doesn't trust is still refused, and the window says so instead of "the download broke off"; the cause of a failed download is written to network.log in Pult's data folder
