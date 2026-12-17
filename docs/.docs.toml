@@ -1,0 +1,2 @@
+standard = 1
+ignore = ["target/**", "node_modules/**", "vendor/**", "**/*.lock", "**/tests/**", ".github/**"]
