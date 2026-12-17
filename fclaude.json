@@ -1,11 +1,10 @@
 {
-  "version": "2.1.332-221",
-  "sha256": "415dcbc6749e806f649ba4cdac06d4580c07620e7f31890989fad7b227f50bad",
-  "size": 5306131,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-221/fclaude-macos.zip",
+  "version": "2.1.332-222",
+  "sha256": "0b50f89b2305293150f8a74d1cf1c45d71e9326d250a8a1276b68f78260c6a36",
+  "size": 5422654,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-222/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The plan approval dialog outside the full screen is the same card as in the full screen, as Claude Code 2.1.345 draws it: the upper rule, \"Ready to code?\", the plan between dashed rules, the choices, the row naming esc to cancel, the closing rule with the session's name; the wheel scrolls the plan there too.",
-    "A Markdown heading in a reply or in the plan is followed by a blank row, as Claude Code 2.1.345 draws it."
+    "/plugin opens the program's own plugin dialog, drawn as Claude Code 2.1.345 draws it: the title \"Plugins\" and the tabs Discover, Installed, Built-in, Marketplaces and Errors. Installed and Built-in toggle a plugin on and off (written to ~/.claude/settings.json enabledPlugins when the dialog closes), mark favorites (~/.claude.json favoritePlugins), search, and open a plugin's page. Discover lists the Anthropic Directory cache with search, selection and the install page; Marketplaces lists the known marketplaces; Errors says \"No plugin errors\". Installing, updating and uninstalling are listed but not carried out yet. The installed claude is not started for /plugin."
   ]
 }
