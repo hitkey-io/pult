@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-222",
-  "sha256": "0b50f89b2305293150f8a74d1cf1c45d71e9326d250a8a1276b68f78260c6a36",
-  "size": 5422654,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-222/fclaude-macos.zip",
+  "version": "2.1.332-223",
+  "sha256": "f39a706408db0130e27c4df74b1afa2236c157f7ce8c8a240ae066572e8511ef",
+  "size": 5399370,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-223/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "/plugin opens the program's own plugin dialog, drawn as Claude Code 2.1.345 draws it: the title \"Plugins\" and the tabs Discover, Installed, Built-in, Marketplaces and Errors. Installed and Built-in toggle a plugin on and off (written to ~/.claude/settings.json enabledPlugins when the dialog closes), mark favorites (~/.claude.json favoritePlugins), search, and open a plugin's page. Discover lists the Anthropic Directory cache with search, selection and the install page; Marketplaces lists the known marketplaces; Errors says \"No plugin errors\". Installing, updating and uninstalling are listed but not carried out yet. The installed claude is not started for /plugin."
+    "/plugin: installing a plugin from Discover at the commit the Anthropic Directory pins (git fetch into ~/.claude/plugins/cache/anthropic-plugin-directory/, installed_plugins.json record and enabledPlugins in the settings file of the chosen scope); the directory refreshes in the background with the \"Loading plugins…\" screen meanwhile; Uninstall removes a plugin on close and marks its cache folder .orphaned_at; the built-in plugin's own page; Mark for update / Update now refuse a local marketplace plugin with the original's words; the Add marketplace screen adds a folder or a git repository."
   ]
 }
