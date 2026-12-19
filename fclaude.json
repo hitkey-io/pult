@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-226",
-  "sha256": "be3aee4affe02ed7be1f6c2a15983e9a537e5b2b05673ecae7e2c10e3948802d",
-  "size": 5456938,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-226/fclaude-macos.zip",
+  "version": "2.1.332-227",
+  "sha256": "a3508481b75901c5008c7c11bca26a843ea41504af9e4823160f48cb1257e1ef",
+  "size": 5457833,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-227/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "The claude.ai connectors of your account are MCP servers of the session, as in Claude Code: the list is read from claude.ai with your sign-in, each eligible connector connects through Anthropic's MCP proxy, and its tools are offered as mcp__claude_ai_<name>__<tool> (through ToolSearch when deferred). The claude.ai group of /mcp shows the connectors the account has now instead of stale names from an old cache; no connectors are loaded with an API key or a gateway token."
+    "A session that grew past the model's window in one step no longer fails with \"400 prompt is too long\": the context estimate now counts the tool schemas that appeared since the last request (servers that connect after the first step, claude.ai connectors among them), so compaction starts in time. A request that is still answered as too long triggers one automatic compaction and one retry."
   ]
 }
