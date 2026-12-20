@@ -5,6 +5,8 @@ All notable changes to Pult are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-20
+
 ### Added
 
 - Amazon Bedrock joins Claude, GLM, MiniMax and DeepSeek: Claude through your company's AWS account. In Settings → Models choose the region and paste a Bedrock API key; Pult checks it and loads the Claude models AWS offers for it.

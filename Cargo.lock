@@ -4891,7 +4891,7 @@ dependencies = [
 
 [[package]]
 name = "pult"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "alacritty_terminal",
  "dirs 5.0.1",

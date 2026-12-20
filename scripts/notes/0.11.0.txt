@@ -1,0 +1,4 @@
+Amazon Bedrock joins Claude, GLM, MiniMax and DeepSeek: Claude through your company's AWS account — in Settings → Models choose the region and paste a Bedrock API key
+The main and light models are chosen from the Claude models AWS offers for your key; each is checked, and the row says when AWS lists a model your account can't use yet
+A warning when your shell sets CLAUDE_CODE_USE_BEDROCK or AWS_BEARER_TOKEN_BEDROCK, which would send every project to Bedrock
+Bedrock projects run through Claude Code even when Fuck Claude is on, because Fuck Claude doesn't work with Bedrock
