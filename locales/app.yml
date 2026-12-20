@@ -1837,6 +1837,12 @@ models:
   cmd_to_deepseek:
     en: "This project: switch to DeepSeek"
     ru: "Этот проект — на DeepSeek"
+  bedrock_model:
+    ru: "%{name} (Bedrock)"
+    en: "%{name} (Bedrock)"
+  row_search:
+    ru: Найти модель
+    en: Find a model
   cmd_to_bedrock:
     en: "This project: switch to Bedrock"
     ru: "Этот проект — на Bedrock"

@@ -154,6 +154,12 @@ the session:
 
 A provider without a key cannot be chosen. Pult opens Settings → Models and says which key is missing.
 
+When Bedrock is connected, the **Models** menu lists its models by name, each marked "(Bedrock)", in place of a plain
+**Bedrock** item; the menu has a search field. Choosing one moves the project to Bedrock with that main model, in the
+same way as choosing a provider. The light model follows the main model's kind: another maker's main model brings the
+light one along when it was Claude, and the other way round. The main model is one setting for the computer, so every
+project on Bedrock uses it; a running session of another Bedrock project gets it at its next restart.
+
 On `--resume`, Claude Code goes back to the model of the conversation's last answer. After a project changes
 provider, that model may belong to the other provider. When it does, Pult adds `--model`: for Claude, the `model`
 from `~/.claude/settings.json`, or `opus` if none is set; for the other providers, Bedrock included, `opus`, which their

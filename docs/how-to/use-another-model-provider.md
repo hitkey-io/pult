@@ -47,7 +47,8 @@ that key at launch and the provider shows as connected.
 
 1. Open the project.
 2. Show the side panel with ⌥⌘B if it is hidden.
-3. In the **Session** card, open the **Models** menu and choose the provider.
+3. In the **Session** card, open the **Models** menu and choose the provider. With Bedrock connected, choose one of
+   its models instead, such as **Kimi K3.1 (Bedrock)**; type in the menu to find it.
 4. If Claude is in the middle of a turn, confirm with **Switch**. The turn stops; the conversation is kept.
 
 You can also press ⌘K and run **This project: switch to GLM**, **This project: switch to MiniMax**, **This project:

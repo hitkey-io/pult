@@ -157,7 +157,7 @@ pub struct Workspace {
     /// for providers without a key.
     models_select: Entity<SelectState<ModelChoices>>,
     /// The project, provider and items the Select was last set to, so a frame doesn't fight the user's choice.
-    models_select_for: Option<(String, crate::models::Provider, Vec<bool>)>,
+    models_select_for: Option<(String, ModelTarget, Vec<bool>, Vec<String>)>,
 
     /// The running `claude` processes, Pult's and others', from the live registry (`sessions::agents_from_live`).
     agents: Vec<Agent>,
@@ -268,11 +268,14 @@ impl Workspace {
         }
         let font_size = store.terminal_font_size();
         let terminal = cx.new(|cx| Terminal::new(font_size, cx));
-        let models_select = cx.new(|cx| SelectState::new(model_choices(&[true; 4]), None, window, cx));
+        let models_select = cx.new(|cx| SelectState::new(model_choices(&[true; 5], &[]), None, window, cx).searchable(true));
         cx.subscribe_in(&models_select, window, |this, _, event: &SelectEvent<ModelChoices>, window, cx| {
-            let SelectEvent::Confirm(Some(provider)) = event else { return };
+            let SelectEvent::Confirm(Some(target)) = event else { return };
             let Some(id) = this.current().map(|project| project.id().to_string()) else { return };
-            this.switch_project_provider(&id, *provider, false, window, cx);
+            match target {
+                ModelTarget::Provider(provider) => this.switch_project_provider(&id, *provider, false, window, cx),
+                ModelTarget::BedrockModel(model) => this.switch_bedrock_model(&id, model.clone(), false, window, cx),
+            }
             // Refused or asked first: the Select goes back to what the project actually uses.
             this.models_select_for = None;
             cx.notify();
@@ -1271,15 +1274,71 @@ impl Workspace {
             window.push_notification(need_key, cx);
             return;
         }
+        let key = crate::models::provider_key(to);
+        let apply: std::rc::Rc<dyn Fn(&mut Self, &str)> = std::rc::Rc::new(move |this: &mut Self, id: &str| this.store.set_provider(id, key));
+        self.finish_switch(id, project, crate::models::provider_name(to), confirmed, apply, window, cx);
+    }
+
+    /// A concrete Bedrock model from the session panel's list ("Kimi K3.1 (Bedrock)"): the project goes to Bedrock with
+    /// that main model. The light model keeps the main model's kind; a running session restarts, as when the provider
+    /// changes. Bedrock's main model is one for the computer, so every project on Bedrock gets it.
+    fn switch_bedrock_model(&mut self, id: &str, model: String, confirmed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::models::Provider;
+        let Some(project) = self.project(id).cloned() else { return };
+        let paths = crate::sync::Paths::real();
+        let config = crate::models::load(&paths);
+        if self.provider_of(&project) == Provider::Bedrock && config.bedrock.main_model() == model {
+            return;
+        }
+        if !self.connected(Provider::Bedrock) {
+            self.open_settings_at(Some(crate::settings::MODELS_PAGE), cx);
+            window.push_notification(tr!("models.need_key", name = crate::models::provider_name(Provider::Bedrock)), cx);
+            return;
+        }
+        let name: &'static str = Box::leak(
+            tr!("models.bedrock_model", name = config.bedrock.choices().into_iter().find(|choice| choice.id == model).map(|choice| choice.name).unwrap_or_else(|| model.clone()))
+                .into_boxed_str(),
+        );
+        let apply: std::rc::Rc<dyn Fn(&mut Self, &str)> = std::rc::Rc::new(move |this: &mut Self, id: &str| {
+            let paths = crate::sync::Paths::real();
+            let mut config = crate::models::load(&paths);
+            let other = !crate::models::is_claude_id(&model);
+            let small_other = !config.bedrock.small.is_empty() && !crate::models::is_claude_id(&config.bedrock.small);
+            if other && !small_other {
+                config.bedrock.small = model.clone();
+            } else if !other && small_other {
+                config.bedrock.small.clear();
+            }
+            config.bedrock.main = model.clone();
+            if crate::models::save(&paths, &config).is_ok() {
+                crate::models::refresh_sessions(&paths);
+            }
+            this.store.set_provider(id, crate::models::provider_key(Provider::Bedrock));
+            this.refresh_models();
+        });
+        self.finish_switch(id, project, name, confirmed, apply, window, cx);
+    }
+
+    /// The common end of switching the provider or the Bedrock model: ask when a turn is running, then `apply` the
+    /// choice, restart the session and say what happened. Nothing is saved before the owner agrees.
+    fn finish_switch(
+        &mut self,
+        id: &str,
+        project: Project,
+        name: &'static str,
+        confirmed: bool,
+        apply: std::rc::Rc<dyn Fn(&mut Self, &str)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let running = self.runs_here(id) && !self.is_paused(&project);
         let working = running && matches!(self.activity(&project), Some(Activity::Working | Activity::Waiting));
-        let name = crate::models::provider_name(to);
         if working && !confirmed {
             let workspace = cx.entity().downgrade();
             let id = id.to_string();
             let title = tr!("models.project_ask_title", name = project.name(), to = name);
             window.open_alert_dialog(cx, move |alert, _, _| {
-                let (workspace, id) = (workspace.clone(), id.clone());
+                let (workspace, id, project, apply) = (workspace.clone(), id.clone(), project.clone(), apply.clone());
                 alert
                     .title(SharedString::from(title.clone()))
                     .description(t("workspace.claude_is_working_right_now_2"))
@@ -1288,13 +1347,14 @@ impl Workspace {
                     .ok_text(t("models.project_switch"))
                     .ok_variant(ButtonVariant::Danger)
                     .on_ok(move |_, window, cx| {
-                        let _ = workspace.update(cx, |this, cx| this.switch_project_provider(&id, to, true, window, cx));
+                        let (project, apply) = (project.clone(), apply.clone());
+                        let _ = workspace.update(cx, |this, cx| this.finish_switch(&id, project, name, true, apply, window, cx));
                         true
                     })
             });
             return;
         }
-        self.store.set_provider(id, crate::models::provider_key(to));
+        apply(self, id);
         self.reload();
         let title = project.name().to_string();
         if running {
@@ -3573,6 +3633,8 @@ impl Workspace {
                     self.code_stuck.insert(id.to_string(), (stuck, manifest));
                 }
                 ["info"] => self.info_open = true,
+                // The session panel's models Select, focused (then `PULT_KEYS=space` opens it).
+                ["models-focus"] => self.models_select.update(cx, |state, cx| state.focus(window, cx)),
                 ["dark"] => gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, Some(window), cx),
                 ["ideas", id] => self.open_ideas(id, window, cx),
                 ["docs-enable", ..] | ["docs-add", ..] => self.docs_script(&parts, window, cx),
@@ -4924,7 +4986,13 @@ impl Workspace {
         let provider = self.provider_of(project);
         const ALL: [Provider; 5] = [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek, Provider::Bedrock];
         // A Select (Design Guides: a longer set of choices): a row of four buttons doesn't fit the panel.
-        let group = Select::new(&self.models_select).xsmall().disabled(starting).menu_width(px(160.));
+        // Bedrock adds its models to the list: wide enough for "Qwen3-Coder-30B-A3B-Instruct (Bedrock)", with a search.
+        let group = Select::new(&self.models_select)
+            .xsmall()
+            .disabled(starting)
+            .menu_width(px(300.))
+            .menu_max_h(px(360.))
+            .search_placeholder(t("models.row_search"));
         let missing = ALL.iter().any(|each| !self.connected(*each) && provider != *each);
         let note: Option<SharedString> = if starting {
             Some(t("models.row_restarting").into())
@@ -4967,17 +5035,21 @@ impl Workspace {
                 .iter()
                 .map(|each| self.connected(*each) || *each == provider)
                 .collect();
-        let items_changed = self.models_select_for.as_ref().is_none_or(|(_, _, items)| *items != available);
-        let want = (project.id().to_string(), provider, available.clone());
+        let bedrock = crate::models::load(&crate::sync::Paths::real()).bedrock;
+        let models = if self.connected(Provider::Bedrock) { bedrock.choices() } else { Vec::new() };
+        let ids: Vec<String> = models.iter().map(|model| model.id.clone()).collect();
+        let target = if provider == Provider::Bedrock { ModelTarget::BedrockModel(bedrock.main_model()) } else { ModelTarget::Provider(provider) };
+        let items_changed = self.models_select_for.as_ref().is_none_or(|(_, _, old_available, old_ids)| *old_available != available || *old_ids != ids);
+        let want = (project.id().to_string(), target.clone(), available.clone(), ids);
         if self.models_select_for.as_ref() == Some(&want) {
             return;
         }
         self.models_select_for = Some(want);
         self.models_select.update(cx, |state, cx| {
             if items_changed {
-                state.set_items(model_choices(&available), window, cx);
+                state.set_items(model_choices(&available, &models), window, cx);
             }
-            state.set_selected_value(&provider, window, cx);
+            state.set_selected_value(&target, window, cx);
         });
     }
 
@@ -5815,22 +5887,30 @@ impl Render for Workspace {
     }
 }
 
-/// A provider in the models Select: its name, and whether it can be chosen here (a key is saved).
+/// What the models Select chooses: a provider alone, or a concrete Bedrock model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ModelTarget {
+    Provider(crate::models::Provider),
+    BedrockModel(String),
+}
+
+/// An item in the models Select: its title, and whether it can be chosen here (a key is saved).
 #[derive(Clone)]
 pub(crate) struct ModelChoice {
-    provider: crate::models::Provider,
+    target: ModelTarget,
+    title: String,
     available: bool,
 }
 
 impl SelectItem for ModelChoice {
-    type Value = crate::models::Provider;
+    type Value = ModelTarget;
 
     fn title(&self) -> SharedString {
-        crate::models::provider_name(self.provider).into()
+        self.title.clone().into()
     }
 
     fn value(&self) -> &Self::Value {
-        &self.provider
+        &self.target
     }
 
     fn disabled(&self) -> bool {
@@ -5850,9 +5930,58 @@ fn engine_for(engine: crate::fclaude::Engine, provider: crate::models::Provider,
 /// The providers, in the order of Settings → Models.
 pub(crate) type ModelChoices = gpui_kit::component::select::SearchableVec<ModelChoice>;
 
-/// The providers, in the order of Settings → Models; `available[i]` — the provider can be chosen here.
-fn model_choices(available: &[bool]) -> ModelChoices {
+/// The providers, in the order of Settings → Models, then Bedrock's models as "Name (Bedrock)" when it is connected.
+fn model_choices(available: &[bool], bedrock: &[crate::models::BedrockModel]) -> ModelChoices {
+    ModelChoices::new(model_choice_items(available, bedrock))
+}
+
+fn model_choice_items(available: &[bool], bedrock: &[crate::models::BedrockModel]) -> Vec<ModelChoice> {
     use crate::models::Provider;
     let all = [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek, Provider::Bedrock];
-    ModelChoices::new(all.into_iter().zip(available.iter().copied()).map(|(provider, available)| ModelChoice { provider, available }).collect::<Vec<_>>())
+    // With Bedrock connected its models stand in for the plain "Bedrock" item; without it, "Bedrock" stays, greyed out.
+    let mut items: Vec<ModelChoice> = all
+        .into_iter()
+        .zip(available.iter().copied())
+        .filter(|(provider, _)| *provider != Provider::Bedrock || bedrock.is_empty())
+        .map(|(provider, available)| ModelChoice { title: crate::models::provider_name(provider).to_string(), target: ModelTarget::Provider(provider), available })
+        .collect();
+    items.extend(bedrock.iter().map(|model| ModelChoice {
+        title: tr!("models.bedrock_model", name = model.name),
+        target: ModelTarget::BedrockModel(model.id.clone()),
+        available: true,
+    }));
+    items
+}
+
+#[cfg(test)]
+mod model_choice_tests {
+    use super::*;
+
+    fn titles(items: Vec<ModelChoice>) -> Vec<(String, bool)> {
+        items.iter().map(|item| (item.title().to_string(), !item.disabled())).collect()
+    }
+
+    #[test]
+    fn bedrocks_models_join_the_list_under_their_own_names() {
+        crate::i18n::apply(crate::i18n::LangPref::Ru);
+        let bedrock = vec![
+            crate::models::BedrockModel { id: "eu.anthropic.claude-sonnet-5".into(), name: "Claude Sonnet 5".into(), legacy: false, other: false },
+            crate::models::BedrockModel { id: "global.moonshotai.kimi-k3.1".into(), name: "Kimi K3.1".into(), legacy: false, other: true },
+        ];
+        let with = titles(model_choice_items(&[true, false, false, true, true], &bedrock));
+        assert_eq!(
+            with,
+            [
+                ("Claude".to_string(), true),
+                ("GLM".to_string(), false),
+                ("MiniMax".to_string(), false),
+                ("DeepSeek".to_string(), true),
+                ("Claude Sonnet 5 (Bedrock)".to_string(), true),
+                ("Kimi K3.1 (Bedrock)".to_string(), true),
+            ],
+            "the plain Bedrock item gives way to its models"
+        );
+        let without = titles(model_choice_items(&[true, false, false, false, false], &[]));
+        assert_eq!(without.last(), Some(&("Bedrock".to_string(), false)), "without a key Bedrock stays, greyed out");
+    }
 }

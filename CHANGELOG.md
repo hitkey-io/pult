@@ -5,6 +5,10 @@ All notable changes to Pult are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The session panel's Models menu lists Bedrock's models by name, such as "Kimi K3.1 (Bedrock)", so you pick the model there instead of in Settings; the menu has a search field.
+
 ## [0.12.0] - 2026-12-20
 
 ### Added
