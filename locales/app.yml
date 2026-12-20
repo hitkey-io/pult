@@ -1840,6 +1840,9 @@ models:
   bedrock_model:
     ru: "%{name} (Bedrock)"
     en: "%{name} (Bedrock)"
+  bedrock_model_closed:
+    ru: "%{name} (Bedrock) — закрыта в AWS"
+    en: "%{name} (Bedrock) — closed in AWS"
   row_search:
     ru: Найти модель
     en: Find a model
@@ -2017,6 +2020,9 @@ models:
   br_model_offline:
     ru: Не удалось проверить модель — нет связи с AWS.
     en: Couldn’t check the model — AWS didn’t answer.
+  br_closed_item:
+    ru: "%{name} · закрыта в AWS"
+    en: "%{name} · closed in AWS"
   br_section_claude:
     ru: Claude — через режим Bedrock
     en: Claude — through Bedrock mode

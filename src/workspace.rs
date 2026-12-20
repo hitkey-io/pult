@@ -494,6 +494,26 @@ impl Workspace {
             this.reload();
         }
         this.refresh_models();
+        // Bedrock's models are tried with the key once a day, so the panel greys out the ones the account can't use
+        // and stops greying out one the company opens.
+        cx.spawn(async move |this, cx| {
+            loop {
+                let paths = crate::sync::Paths::real();
+                let stale = crate::models::bedrock_access_stale(&paths);
+                if stale && cx.background_spawn(async move { crate::models::refresh_bedrock_access(&paths) }).await {
+                    let alive = this.update(cx, |this, cx| {
+                        this.refresh_models();
+                        this.models_select_for = None;
+                        cx.notify();
+                    });
+                    if alive.is_err() {
+                        return;
+                    }
+                }
+                cx.background_executor().timer(std::time::Duration::from_secs(60 * 60)).await;
+            }
+        })
+        .detach();
         // A newer Fuck Claude build: said once a launch and then once a day, while it is installed.
         cx.spawn(async move |this, cx| {
             let mut told: Option<String> = None;
@@ -5945,10 +5965,13 @@ fn model_choice_items(available: &[bool], bedrock: &[crate::models::BedrockModel
         .filter(|(provider, _)| *provider != Provider::Bedrock || bedrock.is_empty())
         .map(|(provider, available)| ModelChoice { title: crate::models::provider_name(provider).to_string(), target: ModelTarget::Provider(provider), available })
         .collect();
-    items.extend(bedrock.iter().map(|model| ModelChoice {
-        title: tr!("models.bedrock_model", name = model.name),
+    // Models the account can't use go last, greyed out and saying so.
+    let mut bedrock: Vec<&crate::models::BedrockModel> = bedrock.iter().collect();
+    bedrock.sort_by_key(|model| model.closed);
+    items.extend(bedrock.into_iter().map(|model| ModelChoice {
+        title: if model.closed { tr!("models.bedrock_model_closed", name = model.name) } else { tr!("models.bedrock_model", name = model.name) },
         target: ModelTarget::BedrockModel(model.id.clone()),
-        available: true,
+        available: !model.closed,
     }));
     items
 }
@@ -5965,8 +5988,8 @@ mod model_choice_tests {
     fn bedrocks_models_join_the_list_under_their_own_names() {
         crate::i18n::apply(crate::i18n::LangPref::Ru);
         let bedrock = vec![
-            crate::models::BedrockModel { id: "eu.anthropic.claude-sonnet-5".into(), name: "Claude Sonnet 5".into(), legacy: false, other: false },
-            crate::models::BedrockModel { id: "global.moonshotai.kimi-k3.1".into(), name: "Kimi K3.1".into(), legacy: false, other: true },
+            crate::models::BedrockModel { id: "eu.anthropic.claude-sonnet-5".into(), name: "Claude Sonnet 5".into(), legacy: false, other: false, closed: false },
+            crate::models::BedrockModel { id: "global.moonshotai.kimi-k3.1".into(), name: "Kimi K3.1".into(), legacy: false, other: true, closed: true },
         ];
         let with = titles(model_choice_items(&[true, false, false, true, true], &bedrock));
         assert_eq!(
@@ -5977,9 +6000,9 @@ mod model_choice_tests {
                 ("MiniMax".to_string(), false),
                 ("DeepSeek".to_string(), true),
                 ("Claude Sonnet 5 (Bedrock)".to_string(), true),
-                ("Kimi K3.1 (Bedrock)".to_string(), true),
+                ("Kimi K3.1 (Bedrock) — закрыта в AWS".to_string(), false),
             ],
-            "the plain Bedrock item gives way to its models"
+            "the plain Bedrock item gives way to its models; a closed one is greyed out"
         );
         let without = titles(model_choice_items(&[true, false, false, false, false], &[]));
         assert_eq!(without.last(), Some(&("Bedrock".to_string(), false)), "without a key Bedrock stays, greyed out");

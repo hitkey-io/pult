@@ -1899,7 +1899,12 @@ impl SettingsView {
                 let sections: Vec<(&'static str, Vec<models::BedrockModel>)> = [(false, t("models.br_section_claude")), (true, t("models.br_section_other"))]
                     .into_iter()
                     .filter(|(other, _)| role == Role::Main || *other == through_pult)
-                    .map(|(other, label)| (label, choices.iter().filter(|model| model.other == other).cloned().collect::<Vec<_>>()))
+                    .map(|(other, label)| {
+                        // Closed models after the open ones of their section.
+                        let mut list: Vec<models::BedrockModel> = choices.iter().filter(|model| model.other == other).cloned().collect();
+                        list.sort_by_key(|model| model.closed);
+                        (label, list)
+                    })
                     .filter(|(_, list)| !list.is_empty())
                     .collect();
                 let label: SharedString = name_of(&current).into();
@@ -1926,9 +1931,16 @@ impl SettingsView {
                                         menu = menu.label(*heading);
                                     }
                                     for model in list {
-                                        let text = if model.legacy { tr!("models.br_legacy", name = model.name) } else { model.name.clone() };
+                                        let text = if model.closed {
+                                            tr!("models.br_closed_item", name = model.name)
+                                        } else if model.legacy {
+                                            tr!("models.br_legacy", name = model.name)
+                                        } else {
+                                            model.name.clone()
+                                        };
                                         let (id, write, view) = (model.id.clone(), write.clone(), view.clone());
-                                        menu = menu.item(PopupMenuItem::new(text).checked(model.id == current).on_click(move |_, _, cx| {
+                                        let disabled = model.closed && model.id != current;
+                                        menu = menu.item(PopupMenuItem::new(text).checked(model.id == current).disabled(disabled).on_click(move |_, _, cx| {
                                             let stored = id.clone();
                                             edit_config(&write, cx, move |config| match role {
                                                 Role::Main => config.bedrock.main = stored,
@@ -2078,7 +2090,11 @@ impl SettingsView {
                     edit_config(&this.workspace, cx, |config| config.bedrock.key.clear());
                 } else if !result.models.is_empty() {
                     let listed = result.models;
-                    edit_config(&this.workspace, cx, move |config| config.bedrock.models = listed);
+                    edit_config(&this.workspace, cx, move |config| {
+                        config.bedrock.models = listed;
+                        config.bedrock.checked_at =
+                            std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or(0);
+                    });
                 }
                 cx.notify();
             });
@@ -2111,6 +2127,15 @@ impl SettingsView {
                     return;
                 }
                 *state(this, role) = result.into();
+                // The mark of the model follows its check, so the menus grey it out (or stop).
+                if matches!(result, models::ModelCheck::Open | models::ModelCheck::Closed) {
+                    let closed = result == models::ModelCheck::Closed;
+                    edit_config(&this.workspace, cx, move |config| {
+                        if let Some(entry) = config.bedrock.models.iter_mut().find(|entry| entry.id == model) {
+                            entry.closed = closed;
+                        }
+                    });
+                }
                 cx.notify();
             });
         })

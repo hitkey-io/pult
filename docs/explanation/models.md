@@ -82,10 +82,14 @@ and names each model by the profile it is called through: the region's own (`eu.
 answered, a list of the models known on 20.12.2026 is used. The main model defaults to Claude Sonnet 5 and the light
 one to Claude Haiku 5.5.
 
-AWS can list a model the account cannot use: without a Marketplace subscription for it, a request is refused with
-"Model access is denied". So a model is checked when you choose it, with a request of at most 16 tokens. A closed
-model stays chosen, and the row says that sessions with it won't start until the company's AWS administrator
-enables it.
+AWS can list a model the account cannot use: without a Marketplace subscription or a payment method for it ("Model
+access is denied"), when it is "not available for this account", or before the Anthropic use case form is filled in.
+So when the key is saved, and then once a day while Pult runs, every listed model gets a request of at most 16 tokens
+(a closed model costs nothing; four at a time; "too many requests" is asked again and, if it stays, leaves the mark as
+it was). The models the account can't use are marked in `models.json` and shown greyed out, last in their section,
+"closed in AWS"; they cannot be chosen. A model is also checked when you choose it. A chosen model that turns out
+closed stays chosen, and the row says that sessions with it won't start until the company's AWS administrator
+enables it. With no model chosen, Pult takes the first model the account can use.
 
 Fuck Claude does not speak to Claude Code's Bedrock mode. A Bedrock project on a Claude model starts its sessions
 through Claude Code even when Fuck Claude is on, and the session panel says so.

@@ -31,7 +31,7 @@ reads or writes in Claude Code's folders. Paths in the first tables are relative
 
 | File | What it holds |
 |---|---|
-| `models.json` | Created with mode 600. The GLM plan, key and models; the MiniMax and DeepSeek keys; the Bedrock key, region, models and the list of models AWS gave for the key (each with whether it goes through Pult's local address); the values of Claude Code settings that GLM replaced, from older versions |
+| `models.json` | Created with mode 600. The GLM plan, key and models; the MiniMax and DeepSeek keys; the Bedrock key, region, models and the list of models AWS gave for the key (each with whether it goes through Pult's local address and whether the account can use it, tried once a day); the values of Claude Code settings that GLM replaced, from older versions |
 | `glm-session.json`, `minimax-session.json`, `deepseek-session.json`, `bedrock-session.json` | Created with mode 600. The settings a session of a project on that provider is started with (`--settings`), including the provider's key |
 | `claude-settings.bak-models.json` | A copy of `~/.claude/settings.json` taken once, before Pult first changed its model settings |
 

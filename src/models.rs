@@ -135,6 +135,9 @@ pub struct BedrockModel {
     /// Not Claude: answers only in OpenAI's format, so its sessions go through Pult's local address.
     #[serde(default)]
     pub other: bool,
+    /// The last check found the account can't use it (no Marketplace subscription, not available for the account).
+    #[serde(default)]
+    pub closed: bool,
 }
 
 /// Bedrock in `models.json`.
@@ -153,6 +156,9 @@ pub struct Bedrock {
     /// The models AWS listed for the key in `region` at the last check.
     #[serde(default)]
     pub models: Vec<BedrockModel>,
+    /// When every model was last tried with the key (seconds since 1970); 0 — never.
+    #[serde(default)]
+    pub checked_at: u64,
 }
 
 fn default_region() -> String {
@@ -161,7 +167,7 @@ fn default_region() -> String {
 
 impl Default for Bedrock {
     fn default() -> Self {
-        Self { key: String::new(), region: default_region(), main: String::new(), small: String::new(), models: Vec::new() }
+        Self { key: String::new(), region: default_region(), main: String::new(), small: String::new(), models: Vec::new(), checked_at: 0 }
     }
 }
 
@@ -181,10 +187,16 @@ impl Bedrock {
         if !chosen.is_empty() && !is_claude_id(chosen) {
             return chosen.to_string();
         }
+        // The model wanted, if the account can use it; else the first Claude model it can use (the company's key may
+        // open only a few); else the one wanted anyway.
+        let named = |model: &&BedrockModel| model.name.eq_ignore_ascii_case(wanted);
         choices
             .iter()
-            .find(|model| model.name.eq_ignore_ascii_case(wanted))
-            .or_else(|| choices.iter().find(|model| !model.legacy))
+            .find(|model| named(model) && !model.closed)
+            .or_else(|| choices.iter().find(|model| !model.closed && !model.other && !model.legacy))
+            .or_else(|| choices.iter().find(|model| !model.closed && !model.other))
+            .or_else(|| choices.iter().find(named))
+            .or_else(|| choices.iter().find(|model| !model.legacy && !model.other))
             .map(|model| model.id.clone())
             .unwrap_or_else(|| if chosen.is_empty() { format!("{}anthropic.claude-sonnet-5", geo_prefix(&self.region)) } else { chosen.to_string() })
     }
@@ -242,6 +254,7 @@ fn known_bedrock_models(region: &str) -> Vec<BedrockModel> {
         name: name.into(),
         legacy,
         other: false,
+        closed: false,
     };
     vec![
         model("claude-opus-5-5", "Claude Opus 5.5", false, false),
@@ -906,7 +919,7 @@ fn classify_trial<E>(status: Result<u16, E>) -> KeyCheck {
 /// What a check of a Bedrock model found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelCheck {
-    /// A request went through (or AWS only asked to slow down: the model is there).
+    /// A request went through.
     Open,
     /// AWS lists the model, but the account can't use it: no Marketplace subscription, or the id isn't served here.
     Closed,
@@ -951,34 +964,92 @@ pub fn check_bedrock_key(key: &str, region: &str, main: &str, small: &str) -> Be
     let probe = Bedrock { region: region.into(), models: models.clone(), main: main.into(), small: small.into(), ..Bedrock::default() };
     let small = check_bedrock_model(key, region, &probe.small_model());
     let verdict = if small == ModelCheck::Rejected { KeyCheck::Rejected } else { KeyCheck::Valid };
-    let main = (verdict == KeyCheck::Valid).then(|| check_bedrock_model(key, region, &probe.main_model()));
-    BedrockCheck { key: verdict, models, main, small: Some(small) }
+    if verdict != KeyCheck::Valid {
+        return BedrockCheck { key: verdict, models, main: None, small: Some(small) };
+    }
+    let mut models = models;
+    try_every_model(key, region, &mut models);
+    let main_id = probe.main_model();
+    let main = models
+        .iter()
+        .find(|model| model.id == main_id)
+        .map(|model| if model.closed { ModelCheck::Closed } else { ModelCheck::Open })
+        .unwrap_or_else(|| check_bedrock_model(key, region, &main_id));
+    BedrockCheck { key: verdict, models, main: Some(main), small: Some(small) }
+}
+
+/// Try every listed model with the key, a few at a time, and mark the ones the account can't use. A model that didn't
+/// answer keeps its mark. A closed model costs nothing; an open one, a few tokens of the company's money.
+pub fn try_every_model(key: &str, region: &str, models: &mut [BedrockModel]) {
+    for batch in models.chunks_mut(4) {
+        std::thread::scope(|scope| {
+            for model in batch.iter_mut() {
+                scope.spawn(move || match check_bedrock_model(key, region, &model.id) {
+                    ModelCheck::Open => model.closed = false,
+                    ModelCheck::Closed => model.closed = true,
+                    ModelCheck::Rejected | ModelCheck::Offline => {}
+                });
+            }
+        });
+    }
+}
+
+/// Try every model of the saved Bedrock key again and save the marks — once a day, so a model the company opens
+/// stops being greyed out by itself. Blocking. `true` — something was saved.
+pub fn refresh_bedrock_access(paths: &Paths) -> bool {
+    let mut config = load(paths);
+    let bedrock = &mut config.bedrock;
+    if bedrock.key.trim().is_empty() || bedrock.models.is_empty() {
+        return false;
+    }
+    let (key, region) = (bedrock.key.trim().to_string(), bedrock.region.trim().to_string());
+    try_every_model(&key, &region, &mut bedrock.models);
+    bedrock.checked_at = now_secs();
+    save(paths, &config).is_ok()
+}
+
+/// Whether the models were tried more than a day ago.
+pub fn bedrock_access_stale(paths: &Paths) -> bool {
+    let config = load(paths);
+    config.connected(Provider::Bedrock) && now_secs().saturating_sub(config.bedrock.checked_at) > 24 * 60 * 60
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or(0)
 }
 
 /// Whether `model` can be called with the key: the smallest request a session makes. Blocking. It costs a few tokens
 /// of the company's money when the model is open.
 pub fn check_bedrock_model(key: &str, region: &str, model: &str) -> ModelCheck {
-    if !is_claude_id(model) {
-        // Another maker's model is checked the way its sessions will call it: OpenAI's format.
-        let body = json!({"model": model, "max_tokens": BEDROCK_TRIAL_TOKENS, "messages": [{"role": "user", "content": "Reply with exactly: OK"}]}).to_string();
-        let url = format!("https://bedrock-runtime.{region}.amazonaws.com/openai/v1/chat/completions");
-        let request = check_agent().post(url).header("Authorization", format!("Bearer {}", key.trim())).content_type("application/json").send(body);
+    // Another maker's model is checked the way its sessions will call it: OpenAI's format; Claude by Converse.
+    let (url, body) = if is_claude_id(model) {
+        (
+            format!("https://bedrock-runtime.{region}.amazonaws.com/model/{}/converse", model.replace(':', "%3A")),
+            json!({"messages": [{"role": "user", "content": [{"text": "Reply with exactly: OK"}]}], "inferenceConfig": {"maxTokens": BEDROCK_TRIAL_TOKENS}}),
+        )
+    } else {
+        (
+            format!("https://bedrock-runtime.{region}.amazonaws.com/openai/v1/chat/completions"),
+            json!({"model": model, "max_tokens": BEDROCK_TRIAL_TOKENS, "messages": [{"role": "user", "content": "Reply with exactly: OK"}]}),
+        )
+    };
+    // "Too many requests" says nothing about access: it is asked again, and if it stays, nothing is known.
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_secs(2 * attempt));
+        }
+        let request = check_agent().post(&url).header("Authorization", format!("Bearer {}", key.trim())).content_type("application/json").send(body.to_string());
         let Ok(mut response) = request else {
             return ModelCheck::Offline;
         };
         let status = response.status().as_u16();
         let text = response.body_mut().read_to_string().unwrap_or_default();
-        return bedrock_model_verdict(status, &text);
+        match bedrock_model_verdict(status, &text) {
+            ModelCheck::Offline if status == 429 || text.to_ascii_lowercase().contains("throttl") => continue,
+            verdict => return verdict,
+        }
     }
-    let body = json!({"messages": [{"role": "user", "content": [{"text": "Reply with exactly: OK"}]}], "inferenceConfig": {"maxTokens": BEDROCK_TRIAL_TOKENS}}).to_string();
-    let url = format!("https://bedrock-runtime.{region}.amazonaws.com/model/{}/converse", model.replace(':', "%3A"));
-    let request = check_agent().post(url).header("Authorization", format!("Bearer {}", key.trim())).content_type("application/json").send(body);
-    let Ok(mut response) = request else {
-        return ModelCheck::Offline;
-    };
-    let status = response.status().as_u16();
-    let text = response.body_mut().read_to_string().unwrap_or_default();
-    bedrock_model_verdict(status, &text)
+    ModelCheck::Offline
 }
 
 /// What Bedrock's answer to a model request says. 403 is two things: a model the account has no subscription for
@@ -986,11 +1057,14 @@ pub fn check_bedrock_model(key: &str, region: &str, model: &str) -> ModelCheck {
 fn bedrock_model_verdict(status: u16, body: &str) -> ModelCheck {
     let lower = body.to_ascii_lowercase();
     match status {
-        200..=299 | 429 => ModelCheck::Open,
-        403 if lower.contains("model access is denied") || lower.contains("marketplace") => ModelCheck::Closed,
+        200..=299 => ModelCheck::Open,
+        429 => ModelCheck::Offline,
+        403 if lower.contains("model access is denied") || lower.contains("marketplace") || lower.contains("not available for this account") => {
+            ModelCheck::Closed
+        }
         400 | 404 if lower.contains("model") => ModelCheck::Closed,
         401 | 403 => ModelCheck::Rejected,
-        _ if lower.contains("throttl") => ModelCheck::Open,
+        _ if lower.contains("throttl") => ModelCheck::Offline,
         _ => ModelCheck::Offline,
     }
 }
@@ -1035,7 +1109,7 @@ pub fn bedrock_models(listed: &Value, profiles: Option<&Value>, region: &str) ->
                         None if direct || !other => base.to_string(),
                         None => return None,
                     };
-                    Some(BedrockModel { id, name, legacy, other })
+                    Some(BedrockModel { id, name, legacy, other, closed: false })
                 })
                 .collect()
         })
@@ -1301,9 +1375,13 @@ mod tests {
         let subscribe = "{\"message\":\"Model access is denied due to IAM user or service role is not authorized to perform the required AWS Marketplace actions\"}";
         assert_eq!(bedrock_model_verdict(403, payment), ModelCheck::Closed);
         assert_eq!(bedrock_model_verdict(403, subscribe), ModelCheck::Closed);
+        let unavailable = "{\"error\":{\"message\":\"zai.glm-5.4 is not available for this account. You can explore other available models on Amazon Bedrock.\"}}";
+        assert_eq!(bedrock_model_verdict(403, unavailable), ModelCheck::Closed);
         assert_eq!(bedrock_model_verdict(403, "{\"Message\":\"Invalid API Key format: Base64 decoding failed\"}"), ModelCheck::Rejected);
         assert_eq!(bedrock_model_verdict(400, "{\"message\":\"The provided model identifier is invalid.\"}"), ModelCheck::Closed);
-        assert_eq!(bedrock_model_verdict(429, ""), ModelCheck::Open);
+        assert_eq!(bedrock_model_verdict(429, ""), ModelCheck::Offline, "too many requests says nothing about access");
+        let use_case = "{\"message\":\"Model use case details have not been submitted for this account. Fill out the Anthropic use case details form before using the model.\"}";
+        assert_eq!(bedrock_model_verdict(404, use_case), ModelCheck::Closed);
         assert_eq!(bedrock_model_verdict(200, "{}"), ModelCheck::Open);
         assert_eq!(bedrock_model_verdict(503, ""), ModelCheck::Offline);
     }
@@ -1317,7 +1395,7 @@ mod tests {
         let check = check_bedrock_key(&key, BEDROCK_REGION, "", "");
         println!("key: {:?}, main model: {:?}, light model: {:?}", check.key, check.main, check.small);
         for model in &check.models {
-            println!("{} — {}{}", model.name, model.id, if model.legacy { " (legacy)" } else { "" });
+            println!("{} — {}{}{}", model.name, model.id, if model.legacy { " (legacy)" } else { "" }, if model.closed { " CLOSED" } else { "" });
         }
     }
 
