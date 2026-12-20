@@ -40,8 +40,9 @@ your `PATH`. It reads that environment from one login shell and keeps it for an 
 full-screen view (`"tui": "fullscreen"`).
 
 When Fuck Claude is on, Pult starts the same command through it instead (see [Model providers](models.md)), except
-for a project on Amazon Bedrock: Fuck Claude does not speak to Bedrock, so those sessions stay on `claude`, and the
-**Process** row of the **Session** card says "Fuck Claude doesn’t work with Bedrock".
+for a project on one of Amazon Bedrock's Claude models: Fuck Claude does not speak to Claude Code's Bedrock mode, so
+those sessions stay on `claude`, and the **Process** row of the **Session** card says "Fuck Claude doesn’t work with
+Bedrock". Bedrock's other makers' models go through Pult's local address and start through Fuck Claude as usual.
 
 If Claude Code is not installed, the terminal's place shows **Claude Code not found** with a link to its installation
 page and **Check again**.

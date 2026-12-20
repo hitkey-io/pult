@@ -5,6 +5,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 mod i18n;
 mod all_sessions;
 mod catalog;
+mod bedrock_route;
 mod claude;
 mod ideas;
 mod code;

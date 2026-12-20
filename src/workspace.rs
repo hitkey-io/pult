@@ -151,6 +151,8 @@ pub struct Workspace {
     minimax_key: bool,
     deepseek_key: bool,
     bedrock_key: bool,
+    /// Bedrock's main model is another maker's: its sessions go through Pult's local address (and Fuck Claude).
+    bedrock_pult: bool,
     /// The session panel's choice of models (`Select`): the current project's provider; its items are greyed out
     /// for providers without a key.
     models_select: Entity<SelectState<ModelChoices>>,
@@ -324,6 +326,7 @@ impl Workspace {
             minimax_key: false,
             deepseek_key: false,
             bedrock_key: false,
+            bedrock_pult: false,
             models_select,
             models_select_for: None,
             agents: Vec::new(),
@@ -1182,6 +1185,7 @@ impl Workspace {
         self.minimax_key = config.connected(crate::models::Provider::Minimax);
         self.deepseek_key = config.connected(crate::models::Provider::Deepseek);
         self.bedrock_key = config.connected(crate::models::Provider::Bedrock);
+        self.bedrock_pult = config.bedrock.through_pult();
     }
 
     /// The provider can be chosen for a project on this computer.
@@ -1205,8 +1209,11 @@ impl Workspace {
     fn models_flag(&self, project: &Project) -> Result<String, String> {
         let paths = crate::sync::Paths::real();
         let provider = self.provider_of(project);
-        let flag = crate::models::session_flag(&paths, provider)
-            .map_err(|_| tr!("models.need_key", name = crate::models::provider_name(provider)))?;
+        let flag = crate::models::session_flag(&paths, provider).map_err(|error| match error.strip_prefix("route: ") {
+            // Pult couldn't open its local address for Bedrock's other models.
+            Some(reason) => tr!("models.br_route_failed", name = project.title(), reason = reason),
+            None => tr!("models.need_key", name = crate::models::provider_name(provider)),
+        })?;
         // Every session has the hooks of documentation mode: they check the repositories under it that it changes.
         let exe = std::env::current_exe().unwrap_or_else(|_| crate::sync::hook_exe());
         let pin = crate::docmode::needs_pin(&paths.app, project.path());
@@ -1819,7 +1826,7 @@ impl Workspace {
                     // old — on Claude Code.
                     let data = crate::sync::Paths::real().app;
                     let launch = sessions::launch(args);
-                    let (launch, fell_back) = match engine_for(crate::fclaude::engine(&data), provider) {
+                    let (launch, fell_back) = match engine_for(crate::fclaude::engine(&data), provider, crate::models::bedrock_through_pult(&crate::sync::Paths::real())) {
                         crate::fclaude::Engine::Fclaude => (crate::fclaude::wrap(launch, &crate::fclaude::program(&data)), None),
                         crate::fclaude::Engine::Claude => {
                             // On, but not started through it: the reason is said once the session is up.
@@ -2362,7 +2369,7 @@ impl Workspace {
     /// before a switch, or through Fuck Claude's since removed normal mode, doesn't.
     fn runs_the_way_it_should(&self, agent: &Agent, project: &Project) -> bool {
         let fuck = agent.engine.as_deref() == Some("fclaude");
-        match engine_for(self.fclaude_engine, self.provider_of(project)) {
+        match engine_for(self.fclaude_engine, self.provider_of(project), self.bedrock_pult) {
             crate::fclaude::Engine::Claude => !fuck,
             crate::fclaude::Engine::Fclaude => fuck && agent.mode.as_deref() == Some("fuckmode"),
         }
@@ -4986,8 +4993,8 @@ impl Workspace {
                 let place = if self.is_ours(agent) { t("workspace.process_in_pult") } else { t("workspace.process_elsewhere") };
                 // Through which program: said only while Fuck Claude is on or the session still runs through it.
                 let fuck = agent.engine.as_deref() == Some("fclaude");
-                let bedrock = self.provider_of(project) == crate::models::Provider::Bedrock;
-                let through_fclaude = engine_for(self.fclaude_engine, self.provider_of(project)) == crate::fclaude::Engine::Fclaude;
+                let bedrock = self.provider_of(project) == crate::models::Provider::Bedrock && !self.bedrock_pult;
+                let through_fclaude = engine_for(self.fclaude_engine, self.provider_of(project), self.bedrock_pult) == crate::fclaude::Engine::Fclaude;
                 let place = match (self.runs_the_way_it_should(agent, project), through_fclaude) {
                     // Fuck Claude is on, but it doesn't speak to Bedrock: the session runs through Claude Code.
                     (true, false) if bedrock && self.fclaude_engine == crate::fclaude::Engine::Fclaude => {
@@ -5832,9 +5839,12 @@ impl SelectItem for ModelChoice {
 }
 
 /// The program a project's sessions start through: Fuck Claude when it is on, except for Bedrock, which it doesn't
-/// speak to — those sessions run through Claude Code.
-fn engine_for(engine: crate::fclaude::Engine, provider: crate::models::Provider) -> crate::fclaude::Engine {
-    if provider == crate::models::Provider::Bedrock { crate::fclaude::Engine::Claude } else { engine }
+/// speak to through Claude Code's Bedrock mode — those sessions run through Claude Code.
+fn engine_for(engine: crate::fclaude::Engine, provider: crate::models::Provider, bedrock_pult: bool) -> crate::fclaude::Engine {
+    // Another maker's model goes through Pult's local address — an ordinary `ANTHROPIC_BASE_URL`, which Fuck Claude
+    // speaks; only Claude through Claude Code's Bedrock mode can't go through it.
+    let bedrock_mode = provider == crate::models::Provider::Bedrock && !bedrock_pult;
+    if bedrock_mode { crate::fclaude::Engine::Claude } else { engine }
 }
 
 /// The providers, in the order of Settings → Models.

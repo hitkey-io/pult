@@ -12,6 +12,7 @@ use gpui_kit::component::{
     alert::Alert,
     input::{Escape as InputEscape, Input, InputEvent, InputState, OtpEvent, OtpInput, OtpState},
     label::Label,
+    menu::{DropdownMenu as _, PopupMenuItem},
     setting::{NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings},
     spinner::Spinner,
     v_flex,
@@ -1890,39 +1891,73 @@ impl SettingsView {
                 workspace.upgrade().map(|workspace| workspace.read(cx).projects_on(models::Provider::Bedrock)).unwrap_or_default();
             let disconnect = disconnect_handler(view.clone(), workspace.clone(), models::Provider::Bedrock, projects);
             let choices = config.bedrock.choices();
-            let options: Vec<(SharedString, SharedString)> = choices
-                .iter()
-                .map(|model| {
-                    let label = if model.legacy { tr!("models.br_legacy", name = model.name) } else { model.name.clone() };
-                    (model.id.clone().into(), label.into())
-                })
-                .collect();
             let name_of = |id: &str| choices.iter().find(|model| model.id == id).map(|model| model.name.clone()).unwrap_or_else(|| id.to_string());
             let (main, small) = (config.bedrock.main_model(), config.bedrock.small_model());
+            let through_pult = config.bedrock.through_pult();
             let model_item = |role: Role, current: String, title: &'static str, hint: &'static str| {
-                let (write, view, options) = (workspace.clone(), view.clone(), options.clone());
+                // The main model offers both kinds, in two sections; the light one only the main model's kind.
+                let sections: Vec<(&'static str, Vec<models::BedrockModel>)> = [(false, t("models.br_section_claude")), (true, t("models.br_section_other"))]
+                    .into_iter()
+                    .filter(|(other, _)| role == Role::Main || *other == through_pult)
+                    .map(|(other, label)| (label, choices.iter().filter(|model| model.other == other).cloned().collect::<Vec<_>>()))
+                    .filter(|(_, list)| !list.is_empty())
+                    .collect();
+                let label: SharedString = name_of(&current).into();
+                let (write, view) = (workspace.clone(), view.clone());
                 SettingItem::new(
                     title,
-                    SettingField::scrollable_dropdown(options, move |_| current.clone().into(), move |value, cx| {
-                        let id = value.to_string();
-                        let stored = id.clone();
-                        edit_config(&write, cx, move |config| match role {
-                            Role::Main => config.bedrock.main = stored,
-                            Role::Small => config.bedrock.small = stored,
-                        });
-                        let _ = view.update(cx, |view, cx| view.bedrock_model_check(role, id, cx));
+                    SettingField::render(move |_, _, _| {
+                        let (sections, current, write, view) = (sections.clone(), current.clone(), write.clone(), view.clone());
+                        Button::new(SharedString::from(format!("models-br-{}", if role == Role::Main { "main" } else { "small" })))
+                            .outline()
+                            .dropdown_caret(true)
+                            // Long AWS names (Qwen3-Coder-30B-A3B-Instruct) end with an ellipsis, not past the window.
+                            .max_w(px(200.))
+                            .label(label.clone())
+                            .accessibility_label(format!("{title}: {label}"))
+                            .dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |menu, _, _| {
+                                let mut menu = menu.scrollable(true).max_h(px(480.));
+                                let sectioned = sections.len() > 1;
+                                for (index, (heading, list)) in sections.iter().enumerate() {
+                                    if index > 0 {
+                                        menu = menu.separator();
+                                    }
+                                    if sectioned {
+                                        menu = menu.label(*heading);
+                                    }
+                                    for model in list {
+                                        let text = if model.legacy { tr!("models.br_legacy", name = model.name) } else { model.name.clone() };
+                                        let (id, write, view) = (model.id.clone(), write.clone(), view.clone());
+                                        menu = menu.item(PopupMenuItem::new(text).checked(model.id == current).on_click(move |_, _, cx| {
+                                            let stored = id.clone();
+                                            edit_config(&write, cx, move |config| match role {
+                                                Role::Main => config.bedrock.main = stored,
+                                                Role::Small => config.bedrock.small = stored,
+                                            });
+                                            let id = id.clone();
+                                            let _ = view.update(cx, |view, cx| view.bedrock_model_check(role, id, cx));
+                                        }));
+                                    }
+                                }
+                                menu
+                            })
                     }),
                 )
                 .description(hint)
             };
+            let (main_hint, small_hint) = if through_pult {
+                (t("models.br_main_hint_pult"), t("models.br_small_hint_pult"))
+            } else {
+                (t("models.br_main_hint"), t("models.br_small_hint"))
+            };
             group = group
                 .item(region_item)
                 .item(key_item)
-                .item(model_item(Role::Main, main.clone(), t("models.main_title"), t("models.br_main_hint")));
+                .item(model_item(Role::Main, main.clone(), t("models.main_title"), main_hint));
             if let Some(item) = model_state_row(self.models.br_main, name_of(&main)) {
                 group = group.item(item);
             }
-            group = group.item(model_item(Role::Small, small.clone(), t("models.small_title"), t("models.br_small_hint")));
+            group = group.item(model_item(Role::Small, small.clone(), t("models.small_title"), small_hint));
             if let Some(item) = model_state_row(self.models.br_small, name_of(&small)) {
                 group = group.item(item);
             }

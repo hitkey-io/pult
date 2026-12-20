@@ -9,7 +9,8 @@ covers:
 # Network connections and certificates
 
 This page explains how Pult connects to the servers it talks to: the update description, the Fuck Claude builds,
-the sync server and the model providers' key checks. It answers why Pult trusts the same certificates as macOS and
+the sync server, the model providers' key checks and the requests Pult's local address sends to Bedrock for
+another maker's model ([Model providers](models.md)). It answers why Pult trusts the same certificates as macOS and
 what you see when a certificate is refused.
 
 ## How it works

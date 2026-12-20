@@ -4,6 +4,7 @@ kind: explanation
 summary: How each project's sessions talk to Claude, GLM, MiniMax, DeepSeek or Amazon Bedrock, and how the optional Fuck Claude program replaces Claude Code.
 covers:
   - src/models.rs
+  - src/bedrock_route.rs
   - src/fclaude.rs
 ---
 
@@ -32,7 +33,7 @@ a `--settings` value that Pult builds at each start:
 | GLM | `glm-session.json` in Pult's data folder |
 | MiniMax | `minimax-session.json` in Pult's data folder |
 | DeepSeek | `deepseek-session.json` in Pult's data folder |
-| Amazon Bedrock | `bedrock-session.json` in Pult's data folder |
+| Amazon Bedrock | `bedrock-session.json` in Pult's data folder; for another maker's model it points at Pult's local address |
 
 Each provider file holds the shared-checkout setting and an `env` block. The files are written with mode 600,
 because they hold the key. The [documentation mode](documentation-mode.md) adds its hooks on top of this value.
@@ -86,8 +87,35 @@ AWS can list a model the account cannot use: without a Marketplace subscription 
 model stays chosen, and the row says that sessions with it won't start until the company's AWS administrator
 enables it.
 
-Fuck Claude does not speak to Bedrock. A Bedrock project's sessions start through Claude Code even when Fuck Claude
-is on, and the session panel says so.
+Fuck Claude does not speak to Claude Code's Bedrock mode. A Bedrock project on a Claude model starts its sessions
+through Claude Code even when Fuck Claude is on, and the session panel says so.
+
+### Bedrock's other models, through Pult's local address
+
+Bedrock also serves models of other makers: GLM, Kimi, Qwen, MiniMax, Devstral, Grok, GPT and others. AWS answers for
+them only in OpenAI's Chat Completions format (`bedrock-runtime.<region>.amazonaws.com/openai/v1/chat/completions`),
+while Claude Code speaks only Anthropic's Messages format, and AWS's Anthropic route refuses these models. So Pult
+bridges the two on this computer, the way GLM and DeepSeek do on their own servers:
+
+1. The first time such a session starts, Pult opens an address on `127.0.0.1` with a port the system chooses and a
+   random token.
+2. The session's file sets `ANTHROPIC_BASE_URL` to that address, `ANTHROPIC_AUTH_TOKEN` to the token, the main and
+   light models, and `CLAUDE_CODE_USE_BEDROCK=0`. The company's key is not in it.
+3. Each request is translated with `anyllm_translate` (MIT), sent to AWS with the key and region from `models.json`,
+   and the answer, streamed or not, is translated back: text, tool calls and their results, the token count.
+
+The address answers only requests that carry the token, and lives as long as Pult, as the sessions do. Two habits of
+AWS are smoothed over before translating: empty text pieces, which would otherwise open a text block in the middle of
+a tool call, and the token count that arrives after the end of the answer. Reasoning a model writes into the text
+between `<reasoning>` tags (MiniMax) is cut out.
+
+The menu offers these models when AWS marks them as served in Chat Completions (`openAiChatCompletions`) and either
+serves them directly or has an inference profile for them (`global.` for most). The main model's menu has two
+sections, "Claude — through Bedrock mode" and "Other models — through Pult"; the light model is always of the main
+model's kind, because one session goes either one way or the other. Choosing another kind of main model makes the
+light model the main model itself. Such a model is checked with a request of at most 16 tokens in OpenAI's format.
+
+Sessions on these models are an ordinary `ANTHROPIC_BASE_URL`, so they start through Fuck Claude when it is on.
 
 ### Keys
 
@@ -206,6 +234,8 @@ version. Removing deletes Pult's copy and resets its settings. Fuck Claude's own
 - **Keys are checked by a real request where the list is not enough.** MiniMax's list of models accepts both its M Plan
   keys and its standard platform keys, but only an M Plan key spends the M Plan quota. A trial request tells them
   apart. DeepSeek's balance answer shows an empty account before any session fails.
+- **A local address rather than a server of ours.** The company's key stays on this computer, and nothing besides
+  Pult has to run. A ready-made translation library is used instead of writing one.
 - **Fuck Claude restarts without waiting.** Leaving a session on the other program until its turn ends would mix two
   programs in one project; Pult restarts at once and continues the turn instead.
 - **Old Fuck Claude builds are not started.** Builds before `2.1.332-159` needed a flag that Pult no longer passes, so
@@ -217,7 +247,10 @@ version. Removing deletes Pult's copy and resets its settings. Fuck Claude's own
 - MiniMax and DeepSeek offer one model each; GLM offers only the models in the list above.
 - Bedrock offers what AWS lists for the key; a listed model may still be closed for the account. Web search does not
   work through Bedrock.
-- Fuck Claude does not work with Bedrock.
+- Fuck Claude does not work with Bedrock's Claude models.
+- Bedrock's other models lose their reasoning in translation, and their token count before the answer is an
+  estimate (AWS has no way to count for them).
+- If Pult cannot open its local address, a session on another maker's model does not start; Pult says why.
 - A key check that cannot reach the provider keeps the key without proving it works.
 - Fuck Claude is one setting for all sessions of the computer; you cannot choose it per project.
 - Fuck Claude is experimental: some things may work differently from Claude Code or break.

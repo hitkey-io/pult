@@ -5,6 +5,11 @@ All notable changes to Pult are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Bedrock's other models: GLM, Kimi, Qwen, MiniMax, Devstral, Grok, GPT and the rest that AWS serves for your key. Pult runs them through a local address on your computer that translates between Claude Code and AWS, so they work even while the company's Claude models are closed, and through Fuck Claude too.
+- Bedrock's model menu has two sections, Claude and other models; the light model is always of the same kind as the main one.
+
 ## [0.11.0] - 2026-12-20
 
 ### Added

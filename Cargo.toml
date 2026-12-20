@@ -19,6 +19,7 @@ zstd = "0.14.4"
 sha2 = "0.11.1"
 sys-locale = "0.3"
 rust-i18n = "4.2"
+anyllm_translate = "0.17"
 
 # Copies of two GPUI crates with a frame-source fix (vendor/README.md).
 [patch.crates-io]

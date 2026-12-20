@@ -40,7 +40,8 @@ that key at launch and the provider shows as connected.
 4. Paste the key into **API key**.
 5. Press Enter or **Save**. Pult checks the key.
 6. For GLM and Bedrock, choose the **Main model** (used for Sonnet and Opus) and the **Light model** (used for Haiku;
-   for Bedrock, subagents too). Bedrock checks a model when you choose it.
+   for Bedrock, subagents too). Bedrock checks a model when you choose it. Bedrock's menu also has other makers'
+   models (GLM, Kimi, Qwen, MiniMax…), which run through Pult; the light model is then one of them too.
 
 ### Switch a project
 

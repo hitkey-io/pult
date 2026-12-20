@@ -82,8 +82,8 @@ Not connected: **Connect Bedrock…** shows the region and key rows, with **Canc
 |------|--------|--------------|
 | Region | `eu-central-1`, `eu-west-1`, `eu-west-3`, `eu-north-1`, `eu-south-1`, `us-east-1`, `us-east-2`, `us-west-2`, `ca-central-1`, `ap-northeast-1`, `ap-southeast-2`, `ap-south-1` | The region the key was issued for. Default `eu-central-1`. Changing it checks the key again and reloads the list of models. |
 | API key | — | A Bedrock API key. Saved with Enter or **Save**, then checked against AWS; the main and light models are checked with it. |
-| Main model | the Claude models AWS lists for the key; ones being retired last, marked | Used for Sonnet and Opus. Default Claude Sonnet 5. Checked when chosen. |
-| Light model | the same list | Used for Haiku and subagents. Default Claude Haiku 5.5. Checked when chosen. |
+| Main model | two sections: "Claude — through Bedrock mode" (ones being retired last, marked) and "Other models — through Pult" (GLM, Kimi, Qwen, MiniMax, GPT… that AWS serves in OpenAI's format) | Used for Sonnet and Opus. Default Claude Sonnet 5. Checked when chosen. The line under it says "Through Pult · your company pays" for another maker's model. |
+| Light model | the main model's section only | Used for Haiku and subagents. Default Claude Haiku 5.5, or the main model itself when that is another maker's. Checked when chosen. |
 | Disconnect Bedrock… | — | As for GLM. |
 
 Under a model, while it is checked or after a check that found a problem:

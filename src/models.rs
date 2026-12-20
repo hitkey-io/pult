@@ -23,6 +23,11 @@
 //! turns on Claude Code's own Bedrock mode (`CLAUDE_CODE_USE_BEDROCK`, `AWS_REGION`, `AWS_BEARER_TOKEN_BEDROCK`) and names
 //! the main and the light model. The models offered are the ones AWS lists for the key in that region (`bedrock_models`),
 //! each by the inference profile it is called through.
+//!
+//! Bedrock also serves models of other makers (GLM, Kimi, Qwen, MiniMax, GPT…) that answer only in OpenAI's format
+//! (0.12.0). Claude Code can't speak to them through its Bedrock mode, so a session on one of them talks to Pult's own
+//! local address (`bedrock_route`), which translates between the two formats — the way GLM and DeepSeek serve
+//! Claude Code on their own addresses.
 
 use std::{
     collections::BTreeMap,
@@ -127,6 +132,9 @@ pub struct BedrockModel {
     pub name: String,
     #[serde(default)]
     pub legacy: bool,
+    /// Not Claude: answers only in OpenAI's format, so its sessions go through Pult's local address.
+    #[serde(default)]
+    pub other: bool,
 }
 
 /// Bedrock in `models.json`.
@@ -168,6 +176,11 @@ impl Bedrock {
         if !chosen.is_empty() && choices.iter().any(|model| model.id == chosen) {
             return chosen.to_string();
         }
+        // Another maker's model the list doesn't hold right now (not answered yet) stays: dropping it would move the
+        // project to another model behind the owner's back.
+        if !chosen.is_empty() && !is_claude_id(chosen) {
+            return chosen.to_string();
+        }
         choices
             .iter()
             .find(|model| model.name.eq_ignore_ascii_case(wanted))
@@ -181,10 +194,32 @@ impl Bedrock {
         self.pick(&self.main, "Claude Sonnet 5")
     }
 
-    /// The light model in effect.
+    /// The light model in effect. One session goes either through Claude Code's Bedrock mode or through Pult's
+    /// address, so the light model is of the main model's kind: of another kind, it is the main model itself.
     pub fn small_model(&self) -> String {
-        self.pick(&self.small, "Claude Haiku 5.5")
+        let main = self.main_model();
+        if !is_claude_id(&main) {
+            let small = if self.small.is_empty() { String::new() } else { self.pick(&self.small, "") };
+            return if !small.is_empty() && !is_claude_id(&small) { small } else { main };
+        }
+        let small = self.pick(&self.small, "Claude Haiku 5.5");
+        if is_claude_id(&small) { small } else { self.pick("", "Claude Haiku 5.5") }
     }
+
+    /// The main model is not Claude: sessions go through Pult's local address.
+    pub fn through_pult(&self) -> bool {
+        !is_claude_id(&self.main_model())
+    }
+}
+
+/// A Bedrock id of a Claude model (`eu.anthropic.claude-…`, `anthropic.claude-…`).
+pub fn is_claude_id(id: &str) -> bool {
+    id.to_ascii_lowercase().contains("anthropic.claude")
+}
+
+/// A project on Bedrock whose sessions go through Pult's local address (its main model is not Claude).
+pub fn bedrock_through_pult(paths: &Paths) -> bool {
+    load(paths).bedrock.through_pult()
 }
 
 /// The prefix of the region's own inference profiles: `eu.` for Europe, `us.` for the Americas, `apac.` for Asia.
@@ -206,6 +241,7 @@ fn known_bedrock_models(region: &str) -> Vec<BedrockModel> {
         id: format!("{}anthropic.{id}", if global { "global." } else { geo }),
         name: name.into(),
         legacy,
+        other: false,
     };
     vec![
         model("claude-opus-5-5", "Claude Opus 5.5", false, false),
@@ -512,10 +548,28 @@ fn deepseek_env(config: &Config) -> Vec<(&'static str, String)> {
 
 /// Claude Code's own Bedrock mode with the company's key and region, and the two models chosen. Claude Code turns off
 /// its traffic meant for Anthropic by itself in this mode.
-fn bedrock_env(config: &Config) -> Vec<(&'static str, String)> {
+fn bedrock_env(config: &Config) -> Result<Vec<(&'static str, String)>, String> {
     let bedrock = &config.bedrock;
     let (main, small) = (bedrock.main_model(), bedrock.small_model());
-    vec![
+    if bedrock.through_pult() {
+        // Another maker's model: Pult's local address in place of a provider's, as with GLM — and Claude Code's own
+        // Bedrock mode off, even if the shell turns it on.
+        let route = crate::bedrock_route::ensure().map_err(|error| format!("route: {error}"))?;
+        return Ok(vec![
+            ("ANTHROPIC_BASE_URL", route.base_url()),
+            ("ANTHROPIC_AUTH_TOKEN", route.token.clone()),
+            ("CLAUDE_CODE_USE_BEDROCK", "0".into()),
+            ("API_TIMEOUT_MS", "3000000".into()),
+            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()),
+            ("DISABLE_TELEMETRY", "1".into()),
+            ("ANTHROPIC_MODEL", main.clone()),
+            ("ANTHROPIC_DEFAULT_OPUS_MODEL", main.clone()),
+            ("ANTHROPIC_DEFAULT_SONNET_MODEL", main),
+            ("ANTHROPIC_DEFAULT_HAIKU_MODEL", small.clone()),
+            ("CLAUDE_CODE_SUBAGENT_MODEL", small),
+        ]);
+    }
+    Ok(vec![
         ("CLAUDE_CODE_USE_BEDROCK", "1".into()),
         ("AWS_REGION", bedrock.region.trim().to_string()),
         ("AWS_BEARER_TOKEN_BEDROCK", bedrock.key.trim().to_string()),
@@ -524,7 +578,7 @@ fn bedrock_env(config: &Config) -> Vec<(&'static str, String)> {
         ("ANTHROPIC_DEFAULT_SONNET_MODEL", main),
         ("ANTHROPIC_DEFAULT_HAIKU_MODEL", small.clone()),
         ("CLAUDE_CODE_SUBAGENT_MODEL", small),
-    ]
+    ])
 }
 
 /// Point Claude Code at `to`. The settings of GLM (`models.json`) are read here; a missing key is an error.
@@ -622,7 +676,10 @@ pub fn disconnect(paths: &Paths, provider: Provider) -> Result<(), String> {
 /// (`eu.anthropic.claude-…`, `anthropic.claude-…`, an `arn:aws:bedrock:` one) — Bedrock, anything else — Claude.
 pub fn provider_of_model(model: &str) -> Provider {
     let model = model.to_ascii_lowercase();
-    if model.contains("anthropic.claude") || model.starts_with("arn:aws:bedrock") {
+    // Bedrock's ids start with the maker or the region group and a dot: `zai.glm-4.7-flash`, `minimax.minimax-m2.5`,
+    // `eu.anthropic.claude-…`; GLM's own names have a hyphen before the first dot (`glm-5.4`).
+    let maker = model.split_once('.').is_some_and(|(head, _)| !head.is_empty() && head.chars().all(|c| c.is_ascii_lowercase()));
+    if maker || model.contains("anthropic.claude") || model.starts_with("arn:aws:bedrock") {
         Provider::Bedrock
     } else if model.starts_with("glm") {
         Provider::Glm
@@ -698,7 +755,7 @@ pub fn write_session(paths: &Paths, provider: Provider) -> Result<PathBuf, Strin
     let vars = match provider {
         Provider::Glm => glm_env(&config),
         Provider::Deepseek => deepseek_env(&config),
-        Provider::Bedrock => bedrock_env(&config),
+        Provider::Bedrock => bedrock_env(&config)?,
         _ => minimax_env(&config),
     };
     let mut settings: Value = serde_json::from_str(crate::sessions::SHARED_CHECKOUT[1]).unwrap_or_else(|_| json!({}));
@@ -884,7 +941,7 @@ pub fn check_bedrock_key(key: &str, region: &str, main: &str, small: &str) -> Be
         let body = response.body_mut().read_to_string().ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
         Ok((status, body))
     };
-    let listed = get("/foundation-models?byProvider=anthropic");
+    let listed = get("/foundation-models");
     let verdict = classify(listed.as_ref().map(|(status, _)| *status));
     if verdict != KeyCheck::Valid {
         return BedrockCheck { key: verdict, models: Vec::new(), main: None, small: None };
@@ -901,6 +958,18 @@ pub fn check_bedrock_key(key: &str, region: &str, main: &str, small: &str) -> Be
 /// Whether `model` can be called with the key: the smallest request a session makes. Blocking. It costs a few tokens
 /// of the company's money when the model is open.
 pub fn check_bedrock_model(key: &str, region: &str, model: &str) -> ModelCheck {
+    if !is_claude_id(model) {
+        // Another maker's model is checked the way its sessions will call it: OpenAI's format.
+        let body = json!({"model": model, "max_tokens": BEDROCK_TRIAL_TOKENS, "messages": [{"role": "user", "content": "Reply with exactly: OK"}]}).to_string();
+        let url = format!("https://bedrock-runtime.{region}.amazonaws.com/openai/v1/chat/completions");
+        let request = check_agent().post(url).header("Authorization", format!("Bearer {}", key.trim())).content_type("application/json").send(body);
+        let Ok(mut response) = request else {
+            return ModelCheck::Offline;
+        };
+        let status = response.status().as_u16();
+        let text = response.body_mut().read_to_string().unwrap_or_default();
+        return bedrock_model_verdict(status, &text);
+    }
     let body = json!({"messages": [{"role": "user", "content": [{"text": "Reply with exactly: OK"}]}], "inferenceConfig": {"maxTokens": BEDROCK_TRIAL_TOKENS}}).to_string();
     let url = format!("https://bedrock-runtime.{region}.amazonaws.com/model/{}/converse", model.replace(':', "%3A"));
     let request = check_agent().post(url).header("Authorization", format!("Bearer {}", key.trim())).content_type("application/json").send(body);
@@ -943,7 +1012,11 @@ pub fn bedrock_models(listed: &Value, profiles: Option<&Value>, region: &str) ->
             list.iter()
                 .filter_map(|model| {
                     let base = model.get("modelId")?.as_str()?;
-                    if !base.starts_with("anthropic.") {
+                    // Claude, and the other makers' models AWS serves in OpenAI's format (Pult translates).
+                    let other = !base.starts_with("anthropic.");
+                    let chat = model.pointer("/inferenceAPIsSupported/openAiChatCompletions").and_then(Value::as_bool) == Some(true);
+                    let text = model.get("outputModalities").and_then(Value::as_array).is_some_and(|list| list.iter().any(|m| m == "TEXT"));
+                    if other && !(chat && text) {
                         return None;
                     }
                     let name = model.get("modelName").and_then(Value::as_str).unwrap_or(base).to_string();
@@ -954,9 +1027,15 @@ pub fn bedrock_models(listed: &Value, profiles: Option<&Value>, region: &str) ->
                         .find(|id| id.starts_with(geo))
                         .or_else(|| ids.iter().find(|id| !id.starts_with("global.")))
                         .or_else(|| ids.iter().find(|id| id.starts_with("global.")))
-                        .map(|id| (*id).clone())
-                        .unwrap_or_else(|| base.to_string());
-                    Some(BedrockModel { id, name, legacy })
+                        .map(|id| (*id).clone());
+                    // Without a profile, only a model AWS serves directly can be called.
+                    let direct = model.get("inferenceTypesSupported").and_then(Value::as_array).is_none_or(|list| list.iter().any(|t| t == "ON_DEMAND"));
+                    let id = match id {
+                        Some(id) => id,
+                        None if direct || !other => base.to_string(),
+                        None => return None,
+                    };
+                    Some(BedrockModel { id, name, legacy, other })
                 })
                 .collect()
         })
@@ -968,8 +1047,10 @@ pub fn bedrock_models(listed: &Value, profiles: Option<&Value>, region: &str) ->
     let version = |name: &str| -> Vec<u32> {
         name.split(|c: char| !c.is_ascii_digit() && c != '.').filter(|part| !part.is_empty()).flat_map(|part| part.split('.').filter_map(|n| n.parse().ok())).collect()
     };
+    let maker = |name: &str| name.split([' ', '-']).next().unwrap_or("").to_lowercase();
     models.sort_by(|a, b| {
-        (a.legacy, family(&a.name)).cmp(&(b.legacy, family(&b.name))).then_with(|| version(&b.name).cmp(&version(&a.name))).then_with(|| a.name.cmp(&b.name))
+        let key = |m: &BedrockModel| (m.other, m.legacy, family(&m.name), if m.other { maker(&m.name) } else { String::new() });
+        key(a).cmp(&key(b)).then_with(|| version(&b.name).cmp(&version(&a.name))).then_with(|| a.name.cmp(&b.name))
     });
     models.dedup_by(|a, b| a.id == b.id);
     models
@@ -1148,6 +1229,69 @@ mod tests {
         let bedrock = Bedrock { models, ..Bedrock::default() };
         assert_eq!(bedrock.main_model(), "eu.anthropic.claude-sonnet-5");
         assert_eq!(bedrock.small_model(), "eu.anthropic.claude-haiku-5-5");
+    }
+
+    #[test]
+    fn other_makers_models_join_the_list_and_keep_to_their_kind() {
+        let listed = json!({"modelSummaries": [
+            {"modelId": "anthropic.claude-haiku-5-5", "modelName": "Claude Haiku 5.5", "modelLifecycle": {"status": "ACTIVE"}},
+            {"modelId": "anthropic.claude-sonnet-5", "modelName": "Claude Sonnet 5", "modelLifecycle": {"status": "ACTIVE"}},
+            {"modelId": "qwen.qwen3-coder-30b-a3b-v1:0", "modelName": "Qwen3-Coder-30B-A3B-Instruct", "outputModalities": ["TEXT"],
+             "inferenceTypesSupported": ["ON_DEMAND"], "inferenceAPIsSupported": {"openAiChatCompletions": true}},
+            {"modelId": "zai.glm-5.4", "modelName": "GLM 5.4", "outputModalities": ["TEXT"],
+             "inferenceTypesSupported": ["INFERENCE_PROFILE"], "inferenceAPIsSupported": {"openAiChatCompletions": true}},
+            {"modelId": "moonshotai.kimi-k3", "modelName": "Kimi K3", "outputModalities": ["TEXT"],
+             "inferenceTypesSupported": ["INFERENCE_PROFILE"], "inferenceAPIsSupported": {"openAiChatCompletions": true}},
+            {"modelId": "amazon.rerank-v1:0", "modelName": "Rerank 1.0", "outputModalities": ["TEXT"],
+             "inferenceTypesSupported": ["ON_DEMAND"], "inferenceAPIsSupported": {"openAiChatCompletions": false}}
+        ]});
+        let profiles = json!({"inferenceProfileSummaries": [
+            {"inferenceProfileId": "eu.anthropic.claude-sonnet-5"}, {"inferenceProfileId": "eu.anthropic.claude-haiku-5-5"},
+            {"inferenceProfileId": "global.zai.glm-5.4"}
+        ]});
+        let models = bedrock_models(&listed, Some(&profiles), "eu-central-1");
+        let ids: Vec<(&str, bool)> = models.iter().map(|model| (model.id.as_str(), model.other)).collect();
+        // Kimi has no profile here and isn't served directly: it can't be called, so it isn't offered.
+        assert_eq!(
+            ids,
+            [
+                ("eu.anthropic.claude-sonnet-5", false),
+                ("eu.anthropic.claude-haiku-5-5", false),
+                ("global.zai.glm-5.4", true),
+                ("qwen.qwen3-coder-30b-a3b-v1:0", true),
+            ]
+        );
+        let mut bedrock = Bedrock { models, ..Bedrock::default() };
+        assert!(!bedrock.through_pult());
+        bedrock.main = "qwen.qwen3-coder-30b-a3b-v1:0".into();
+        assert!(bedrock.through_pult());
+        assert_eq!(bedrock.small_model(), "qwen.qwen3-coder-30b-a3b-v1:0", "a Claude light model doesn't go with another maker's main");
+        bedrock.small = "global.zai.glm-5.4".into();
+        assert_eq!(bedrock.small_model(), "global.zai.glm-5.4");
+        bedrock.main = "eu.anthropic.claude-sonnet-5".into();
+        assert_eq!(bedrock.small_model(), "eu.anthropic.claude-haiku-5-5", "and the other way round");
+        for id in ["qwen.qwen3-coder-30b-a3b-v1:0", "minimax.minimax-m2.5", "global.zai.glm-5.4", "eu.anthropic.claude-sonnet-5"] {
+            assert_eq!(provider_of_model(id), Provider::Bedrock, "{id}");
+        }
+        assert_eq!(provider_of_model("glm-5.4[1m]"), Provider::Glm);
+        assert_eq!(provider_of_model("MiniMax-M4[1m]"), Provider::Minimax);
+    }
+
+    #[test]
+    fn a_project_on_another_makers_model_talks_to_pults_address() {
+        let paths = scratch("bedrock-pult");
+        let mut config = Config::default();
+        config.bedrock.key = "ABSK-test".into();
+        config.bedrock.main = "qwen.qwen3-coder-30b-a3b-v1:0".into();
+        save(&paths, &config).unwrap();
+        let file: Value = serde_json::from_str(&fs::read_to_string(session_flag(&paths, Provider::Bedrock).unwrap()).unwrap()).unwrap();
+        let env = &file["env"];
+        let route = crate::bedrock_route::ensure().unwrap();
+        assert_eq!(env["ANTHROPIC_BASE_URL"], route.base_url());
+        assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], route.token);
+        assert_eq!(env["CLAUDE_CODE_USE_BEDROCK"], "0");
+        assert_eq!(env["ANTHROPIC_MODEL"], "qwen.qwen3-coder-30b-a3b-v1:0");
+        assert!(env.get("AWS_BEARER_TOKEN_BEDROCK").is_none(), "the company's key stays in Pult");
     }
 
     #[test]

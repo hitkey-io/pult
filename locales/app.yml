@@ -2011,6 +2011,21 @@ models:
   br_model_offline:
     ru: Не удалось проверить модель — нет связи с AWS.
     en: Couldn’t check the model — AWS didn’t answer.
+  br_section_claude:
+    ru: Claude — через режим Bedrock
+    en: Claude — through Bedrock mode
+  br_section_other:
+    ru: Другие модели — через Пульт
+    en: Other models — through Pult
+  br_main_hint_pult:
+    ru: Через Пульт · платит компания
+    en: Through Pult · your company pays
+  br_small_hint_pult:
+    ru: Для Haiku и помощников · из моделей не от Anthropic
+    en: For Haiku and subagents · from the models not made by Anthropic
+  br_route_failed:
+    ru: "«%{name}» не запустился: Пульт не смог открыть локальный адрес для моделей Bedrock (%{reason}). Перезапустите Пульт или переведите проект на другую модель."
+    en: "“%{name}” didn’t start: Pult couldn’t open its local address for Bedrock models (%{reason}). Restart Pult or switch the project to another model."
   br_no_search:
     ru: Поиск в интернете через Bedrock не работает.
     en: Web search doesn’t work through Bedrock.
