@@ -1,0 +1,1 @@
+The session panel's Models menu lists Bedrock's models by name, such as "Kimi K3.1 (Bedrock)", so you pick the model right there; the menu has a search field
