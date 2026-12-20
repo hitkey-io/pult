@@ -5,6 +5,8 @@ All notable changes to Pult are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-20
+
 ### Changed
 
 - Bedrock's models the company's account can't use (no payment method in AWS Marketplace, not available for the account, Anthropic's form not filled in) are greyed out in the Models menus, last and marked "closed in AWS". Pult tries every model with the key when it is saved and once a day.

@@ -1,0 +1,1 @@
+Bedrock models your company's account can't use yet are greyed out in the Models menus, last and marked "closed in AWS"; Pult tries every model with the key when it is saved and once a day, so a model the company opens becomes available by itself
