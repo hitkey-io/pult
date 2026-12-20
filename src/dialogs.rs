@@ -115,6 +115,7 @@ pub fn open_palette(
         (crate::models::Provider::Glm, t("models.cmd_to_glm")),
         (crate::models::Provider::Minimax, t("models.cmd_to_minimax")),
         (crate::models::Provider::Deepseek, t("models.cmd_to_deepseek")),
+        (crate::models::Provider::Bedrock, t("models.cmd_to_bedrock")),
     ] {
         if provider != current.provider {
             commands.push((label, "", PaletteAction::UseProvider(provider)));

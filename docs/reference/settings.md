@@ -74,6 +74,26 @@ Not connected: **Connect DeepSeek…**, with **Open DeepSeek API keys**.
 | Model | `deepseek-flash`, for every role and subagent, 1M context. |
 | Disconnect DeepSeek… | As for GLM. |
 
+### Amazon Bedrock
+
+Not connected: **Connect Bedrock…** shows the region and key rows, with **Cancel**.
+
+| Item | Values | What it does |
+|------|--------|--------------|
+| Region | `eu-central-1`, `eu-west-1`, `eu-west-3`, `eu-north-1`, `eu-south-1`, `us-east-1`, `us-east-2`, `us-west-2`, `ca-central-1`, `ap-northeast-1`, `ap-southeast-2`, `ap-south-1` | The region the key was issued for. Default `eu-central-1`. Changing it checks the key again and reloads the list of models. |
+| API key | — | A Bedrock API key. Saved with Enter or **Save**, then checked against AWS; the main and light models are checked with it. |
+| Main model | the Claude models AWS lists for the key; ones being retired last, marked | Used for Sonnet and Opus. Default Claude Sonnet 5. Checked when chosen. |
+| Light model | the same list | Used for Haiku and subagents. Default Claude Haiku 5.5. Checked when chosen. |
+| Disconnect Bedrock… | — | As for GLM. |
+
+Under a model, while it is checked or after a check that found a problem:
+
+| Text | Meaning |
+|------|---------|
+| Checking the model… | A request of at most 16 tokens is being sent. |
+| <model> isn’t enabled on the AWS side… | AWS lists the model, but the account can't use it. The choice is kept. |
+| Couldn’t check the model — AWS didn’t answer. | No answer; nothing is known about the model. |
+
 ### Key states
 
 | Text under API key | Meaning |
@@ -83,18 +103,25 @@ Not connected: **Connect DeepSeek…**, with **Open DeepSeek API keys**.
 | Key saved | A key is saved and has not been checked in this window. |
 | Not saved | The field differs from the saved key. |
 | The key was rejected — copy it in full | The provider refused the key; it is not kept. |
-| Can’t reach Z.ai / MiniMax / DeepSeek — key saved | The provider did not answer; the key is kept. |
+| The key was rejected or has expired… | Bedrock: the key was refused, possibly for another region; it is not kept. |
+| Can’t reach Z.ai / MiniMax / DeepSeek / AWS — key saved | The provider did not answer; the key is kept. |
 | The key is accepted, but there is nothing to pay with… | MiniMax: not an M Plan key, or nothing to charge; the key is not kept. |
 | The key works, but the DeepSeek balance is empty… | DeepSeek: the balance is empty; the key is not kept. |
 
 ### Warnings
 
-Shown under the groups when GLM, MiniMax or DeepSeek is connected:
+Shown under the groups when GLM, MiniMax, DeepSeek or Bedrock is connected:
 
 | Warning | Shown when |
 |---------|------------|
 | Your shell sets ANTHROPIC_BASE_URL or ANTHROPIC_API_KEY… | the login shell sets `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` |
 | Claude Code settings pin the model “…”… | `model` in `~/.claude/settings.json` is a full Claude model name |
+
+Shown in the Bedrock group in every state:
+
+| Warning | Shown when |
+|---------|------------|
+| Your shell sets CLAUDE_CODE_USE_BEDROCK or AWS_BEARER_TOKEN_BEDROCK… | the login shell sets either variable |
 
 ## Languages
 

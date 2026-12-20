@@ -5,6 +5,16 @@ All notable changes to Pult are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Amazon Bedrock joins Claude, GLM, MiniMax and DeepSeek: Claude through your company's AWS account. In Settings → Models choose the region and paste a Bedrock API key; Pult checks it and loads the Claude models AWS offers for it.
+- Bedrock's main and light models are chosen from that list (Claude Sonnet 5 and Claude Haiku 5.5 by default). A model is checked when you choose it, and the row says when AWS lists it but your account can't use it.
+- A warning in Settings → Models when your shell sets `CLAUDE_CODE_USE_BEDROCK` or `AWS_BEARER_TOKEN_BEDROCK`, which would send every project to Bedrock.
+
+### Changed
+
+- A Bedrock project's sessions run through Claude Code even when Fuck Claude is on, because Fuck Claude doesn't work with Bedrock; the session panel says so.
+
 ## [0.10.2] - 2026-12-17
 
 ### Fixed

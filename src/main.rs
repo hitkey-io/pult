@@ -59,6 +59,7 @@ mod actions {
             UseGlm,
             UseMinimax,
             UseDeepseek,
+            UseBedrock,
             OpenModels,
             OpenPalette,
             TerminalTab,

@@ -72,7 +72,8 @@ An item the project enables itself and that is also enabled for all projects is 
 ### The search window
 
 ⌘K opens a search window with two groups. **Projects** lists every project with its path. **Commands** lists
-**New project…**, **Settings…**, a switch to each other model provider for the current project, **Models:
+**New project…**, **Settings…**, a switch to each other model provider for the current project (Claude, GLM,
+MiniMax, DeepSeek, Bedrock), **Models:
 settings…**, renaming, **Add folders…**, **All sessions…**, splitting or adding a subproject, cloning, pause or
 continue, restart, **Pause all except current**, the sidebar and panel toggles, the three app themes and the other
 terminal theme. Commands that act on the current project carry its name, for example “Pause “Notes””. Typing filters

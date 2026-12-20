@@ -34,7 +34,7 @@ use gpui_kit::{
 
 use crate::actions::{
     AddFolders, AllSessions, SortSessions, ClearTerminal, CloneSubproject, CopyPath, GoBack, GoForward, NewProject, NewSubproject, OpenModels, OpenPalette, OpenSettings, PauseOthers,
-    RemoveProject, RenameInPult, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleImportant, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseClaude, UseDeepseek, UseGlm, UseMinimax, ZoomIn,
+    RemoveProject, RenameInPult, RenameProject, RestartSession, RevealInFinder, SplitProject, SwitchSession, ToggleImportant, ToggleInfo, TogglePause, ToggleSidebar, ToggleTheme, UseBedrock, UseClaude, UseDeepseek, UseGlm, UseMinimax, ZoomIn,
     ZoomOut, ZoomReset,
 };
 use gpui_kit::assets::IconName as AssetIcon;
@@ -150,6 +150,7 @@ pub struct Workspace {
     /// The same for MiniMax.
     minimax_key: bool,
     deepseek_key: bool,
+    bedrock_key: bool,
     /// The session panel's choice of models (`Select`): the current project's provider; its items are greyed out
     /// for providers without a key.
     models_select: Entity<SelectState<ModelChoices>>,
@@ -322,6 +323,7 @@ impl Workspace {
             glm_key: false,
             minimax_key: false,
             deepseek_key: false,
+            bedrock_key: false,
             models_select,
             models_select_for: None,
             agents: Vec::new(),
@@ -1179,6 +1181,7 @@ impl Workspace {
         self.glm_key = config.connected(crate::models::Provider::Glm);
         self.minimax_key = config.connected(crate::models::Provider::Minimax);
         self.deepseek_key = config.connected(crate::models::Provider::Deepseek);
+        self.bedrock_key = config.connected(crate::models::Provider::Bedrock);
     }
 
     /// The provider can be chosen for a project on this computer.
@@ -1188,6 +1191,7 @@ impl Workspace {
             crate::models::Provider::Glm => self.glm_key,
             crate::models::Provider::Minimax => self.minimax_key,
             crate::models::Provider::Deepseek => self.deepseek_key,
+            crate::models::Provider::Bedrock => self.bedrock_key,
         }
     }
 
@@ -1223,6 +1227,10 @@ impl Workspace {
 
     fn use_deepseek(&mut self, _: &UseDeepseek, window: &mut Window, cx: &mut Context<Self>) {
         self.use_provider(crate::models::Provider::Deepseek, window, cx);
+    }
+
+    fn use_bedrock(&mut self, _: &UseBedrock, window: &mut Window, cx: &mut Context<Self>) {
+        self.use_provider(crate::models::Provider::Bedrock, window, cx);
     }
 
     fn open_models(&mut self, _: &OpenModels, _: &mut Window, cx: &mut Context<Self>) {
@@ -1811,12 +1819,12 @@ impl Workspace {
                     // old — on Claude Code.
                     let data = crate::sync::Paths::real().app;
                     let launch = sessions::launch(args);
-                    let (launch, fell_back) = match crate::fclaude::engine(&data) {
+                    let (launch, fell_back) = match engine_for(crate::fclaude::engine(&data), provider) {
                         crate::fclaude::Engine::Fclaude => (crate::fclaude::wrap(launch, &crate::fclaude::program(&data)), None),
                         crate::fclaude::Engine::Claude => {
                             // On, but not started through it: the reason is said once the session is up.
                             let settings = crate::fclaude::settings(&data);
-                            let why = if !settings.enabled {
+                            let why = if !settings.enabled || provider == crate::models::Provider::Bedrock {
                                 None
                             } else if crate::fclaude::present(&data) && !crate::fclaude::usable(&settings) {
                                 Some(FellBack::OldBuild)
@@ -2352,9 +2360,9 @@ impl Workspace {
 
     /// Whether the running session already answers through the program Settings → Fuck Claude says. One started
     /// before a switch, or through Fuck Claude's since removed normal mode, doesn't.
-    fn runs_the_way_it_should(&self, agent: &Agent) -> bool {
+    fn runs_the_way_it_should(&self, agent: &Agent, project: &Project) -> bool {
         let fuck = agent.engine.as_deref() == Some("fclaude");
-        match self.fclaude_engine {
+        match engine_for(self.fclaude_engine, self.provider_of(project)) {
             crate::fclaude::Engine::Claude => !fuck,
             crate::fclaude::Engine::Fclaude => fuck && agent.mode.as_deref() == Some("fuckmode"),
         }
@@ -2369,7 +2377,7 @@ impl Workspace {
                 continue;
             };
             total += 1;
-            if self.runs_the_way_it_should(agent) {
+            if self.runs_the_way_it_should(agent, project) {
                 done += 1;
             } else if self.restart_when_free.contains(project.id()) {
                 waiting += 1;
@@ -4907,7 +4915,7 @@ impl Workspace {
         use crate::models::Provider;
         let muted = cx.theme().muted_foreground;
         let provider = self.provider_of(project);
-        const ALL: [Provider; 4] = [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek];
+        const ALL: [Provider; 5] = [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek, Provider::Bedrock];
         // A Select (Design Guides: a longer set of choices): a row of four buttons doesn't fit the panel.
         let group = Select::new(&self.models_select).xsmall().disabled(starting).menu_width(px(160.));
         let missing = ALL.iter().any(|each| !self.connected(*each) && provider != *each);
@@ -4948,7 +4956,10 @@ impl Workspace {
         let Some(project) = self.current().cloned() else { return };
         let provider = self.provider_of(&project);
         let available: Vec<bool> =
-            [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek].iter().map(|each| self.connected(*each) || *each == provider).collect();
+            [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek, Provider::Bedrock]
+                .iter()
+                .map(|each| self.connected(*each) || *each == provider)
+                .collect();
         let items_changed = self.models_select_for.as_ref().is_none_or(|(_, _, items)| *items != available);
         let want = (project.id().to_string(), provider, available.clone());
         if self.models_select_for.as_ref() == Some(&want) {
@@ -4975,8 +4986,13 @@ impl Workspace {
                 let place = if self.is_ours(agent) { t("workspace.process_in_pult") } else { t("workspace.process_elsewhere") };
                 // Through which program: said only while Fuck Claude is on or the session still runs through it.
                 let fuck = agent.engine.as_deref() == Some("fclaude");
-                let through_fclaude = self.fclaude_engine == crate::fclaude::Engine::Fclaude;
-                let place = match (self.runs_the_way_it_should(agent), through_fclaude) {
+                let bedrock = self.provider_of(project) == crate::models::Provider::Bedrock;
+                let through_fclaude = engine_for(self.fclaude_engine, self.provider_of(project)) == crate::fclaude::Engine::Fclaude;
+                let place = match (self.runs_the_way_it_should(agent, project), through_fclaude) {
+                    // Fuck Claude is on, but it doesn't speak to Bedrock: the session runs through Claude Code.
+                    (true, false) if bedrock && self.fclaude_engine == crate::fclaude::Engine::Fclaude => {
+                        format!("{} · {place} · {}", t("fclaude.claude_code"), t("models.br_no_fclaude"))
+                    }
                     (true, true) => format!("{} · {place}", t("fclaude.name")),
                     (true, false) => place.to_string(),
                     // Started before the switch: restarts as soon as its turn is over.
@@ -5755,6 +5771,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::use_glm))
             .on_action(cx.listener(Self::use_minimax))
             .on_action(cx.listener(Self::use_deepseek))
+            .on_action(cx.listener(Self::use_bedrock))
             .on_action(cx.listener(Self::open_models))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
@@ -5814,12 +5831,18 @@ impl SelectItem for ModelChoice {
     }
 }
 
-/// The four providers, in the order of Settings → Models.
+/// The program a project's sessions start through: Fuck Claude when it is on, except for Bedrock, which it doesn't
+/// speak to — those sessions run through Claude Code.
+fn engine_for(engine: crate::fclaude::Engine, provider: crate::models::Provider) -> crate::fclaude::Engine {
+    if provider == crate::models::Provider::Bedrock { crate::fclaude::Engine::Claude } else { engine }
+}
+
+/// The providers, in the order of Settings → Models.
 pub(crate) type ModelChoices = gpui_kit::component::select::SearchableVec<ModelChoice>;
 
-/// The four providers, in the order of Settings → Models; `available[i]` — the provider can be chosen here.
+/// The providers, in the order of Settings → Models; `available[i]` — the provider can be chosen here.
 fn model_choices(available: &[bool]) -> ModelChoices {
     use crate::models::Provider;
-    let all = [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek];
+    let all = [Provider::Claude, Provider::Glm, Provider::Minimax, Provider::Deepseek, Provider::Bedrock];
     ModelChoices::new(all.into_iter().zip(available.iter().copied()).map(|(provider, available)| ModelChoice { provider, available }).collect::<Vec<_>>())
 }

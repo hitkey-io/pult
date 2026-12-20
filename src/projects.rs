@@ -1131,7 +1131,7 @@ impl ProjectStore {
             let Some((at, provider)) = providers.get(&key_of(entry)) else {
                 continue;
             };
-            if *at > entry.provider_at.unwrap_or(0) && matches!(provider.as_str(), "claude" | "glm" | "minimax" | "deepseek") {
+            if *at > entry.provider_at.unwrap_or(0) && matches!(provider.as_str(), "claude" | "glm" | "minimax" | "deepseek" | "bedrock") {
                 entry.provider = Some(provider.clone());
                 entry.provider_at = Some(*at);
                 adopted.changed = true;

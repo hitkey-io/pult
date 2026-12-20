@@ -1765,6 +1765,9 @@ models:
   deepseek:
     en: "DeepSeek"
     ru: "DeepSeek"
+  bedrock:
+    en: "Bedrock"
+    ru: "Bedrock"
   plan_title:
     en: "GLM plan"
     ru: "Тариф GLM"
@@ -1834,6 +1837,9 @@ models:
   cmd_to_deepseek:
     en: "This project: switch to DeepSeek"
     ru: "Этот проект — на DeepSeek"
+  cmd_to_bedrock:
+    en: "This project: switch to Bedrock"
+    ru: "Этот проект — на Bedrock"
   cmd_to_claude:
     en: "This project: switch to Claude"
     ru: "Этот проект — на Claude"
@@ -1957,6 +1963,99 @@ models:
   ds_model_hint:
     ru: Для всех ролей и помощников · контекст 1M
     en: For every role and subagent · 1M context
+  br_group:
+    ru: Amazon Bedrock
+    en: Amazon Bedrock
+  br_off_hint:
+    ru: Claude через AWS вашей компании, для отдельных проектов. Нужен Bedrock API key и регион.
+    en: Claude through your company’s AWS account, for the projects you choose. Needs a Bedrock API key and a region.
+  br_connect:
+    ru: Подключить Bedrock…
+    en: Connect Bedrock…
+  br_disconnect:
+    ru: Отключить Bedrock…
+    en: Disconnect Bedrock…
+  br_region_title:
+    ru: Регион
+    en: Region
+  br_region_hint:
+    ru: Тот, для которого выдан ключ
+    en: The one the key was issued for
+  br_key_placeholder:
+    ru: API-ключ Bedrock
+    en: Bedrock API key
+  br_key_empty:
+    ru: Вставьте ключ, который вам выдали
+    en: Paste the key you were given
+  br_key_offline:
+    ru: Нет связи с AWS — ключ сохранён
+    en: Can’t reach AWS — key saved
+  br_key_rejected:
+    ru: Ключ не подошёл или истёк. Проверьте регион или возьмите новый ключ у того, кто его выдал.
+    en: The key was rejected or has expired. Check the region, or ask whoever issued it for a new one.
+  br_main_hint:
+    ru: Для Sonnet и Opus · платит компания
+    en: For Sonnet and Opus · your company pays
+  br_small_hint:
+    ru: Для Haiku и помощников
+    en: For Haiku and subagents
+  br_legacy:
+    ru: "%{name} · устаревает"
+    en: "%{name} · being retired"
+  br_model_checking:
+    ru: Проверяю модель…
+    en: Checking the model…
+  br_model_closed:
+    ru: "%{name} не подключена со стороны AWS — сессии с ней не запустятся. Выберите другую или попросите администратора AWS компании её подключить."
+    en: "%{name} isn’t enabled on the AWS side — sessions with it won’t start. Choose another, or ask your company’s AWS administrator to enable it."
+  br_model_offline:
+    ru: Не удалось проверить модель — нет связи с AWS.
+    en: Couldn’t check the model — AWS didn’t answer.
+  br_no_search:
+    ru: Поиск в интернете через Bedrock не работает.
+    en: Web search doesn’t work through Bedrock.
+  br_no_fclaude:
+    ru: Fuck Claude не работает с Bedrock
+    en: Fuck Claude doesn’t work with Bedrock
+  br_warn_shell:
+    ru: В оболочке задан CLAUDE_CODE_USE_BEDROCK или AWS_BEARER_TOKEN_BEDROCK — через Bedrock пойдут все проекты, даже на Claude. Уберите их из ~/.zshrc и подключите Bedrock здесь.
+    en: Your shell sets CLAUDE_CODE_USE_BEDROCK or AWS_BEARER_TOKEN_BEDROCK, so every project goes through Bedrock, even those on Claude. Remove them from ~/.zshrc and connect Bedrock here.
+  br_city_frankfurt:
+    ru: Франкфурт
+    en: Frankfurt
+  br_city_ireland:
+    ru: Ирландия
+    en: Ireland
+  br_city_paris:
+    ru: Париж
+    en: Paris
+  br_city_stockholm:
+    ru: Стокгольм
+    en: Stockholm
+  br_city_milan:
+    ru: Милан
+    en: Milan
+  br_city_virginia:
+    ru: Северная Вирджиния
+    en: N. Virginia
+  br_city_ohio:
+    ru: Огайо
+    en: Ohio
+  br_city_oregon:
+    ru: Орегон
+    en: Oregon
+  br_city_canada:
+    ru: Канада
+    en: Canada
+  br_city_tokyo:
+    ru: Токио
+    en: Tokyo
+  br_city_sydney:
+    ru: Сидней
+    en: Sydney
+  br_city_mumbai:
+    ru: Мумбаи
+    en: Mumbai
   mm_key_empty:
     ru: Вставьте ключ M Plan из кабинета MiniMax
     en: Paste the M Plan key from your MiniMax account

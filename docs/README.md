@@ -7,7 +7,7 @@
 - [Build and release Pult](how-to/build-and-release.md) — Build Pult.app from source, make a signed and notarized installer, and publish it as an update.
 - [Connect another computer](how-to/connect-another-computer.md) — Run the pult-syncd sync server and connect each of your computers to it from Settings.
 - [Set up language servers](how-to/set-up-language-servers.md) — Install a language server for Claude Code sessions from Settings → Languages, and remove it again.
-- [Use another model provider](how-to/use-another-model-provider.md) — Connect GLM, MiniMax or DeepSeek in Settings → Models and switch a project's sessions to it.
+- [Use another model provider](how-to/use-another-model-provider.md) — Connect GLM, MiniMax, DeepSeek or Amazon Bedrock in Settings → Models and switch a project's sessions to it.
 
 ## Reference
 
@@ -23,7 +23,7 @@
 - [How Pult is put together](explanation/architecture.md) — The main window, the project list, the right panel and the search window, and how they fit around the sessions Pult runs.
 - [How Pult updates itself](explanation/updates.md) — Where Pult learns about a new version, what it checks before installing, and how the swap happens.
 - [Memory and background priority](explanation/memory.md) — How Pult keeps the sessions it runs from slowing down the computer, pauses one when memory runs out and empties build caches when the disk is nearly full.
-- [Model providers and Fuck Claude](explanation/models.md) — How each project's sessions talk to Claude, GLM, MiniMax or DeepSeek, and how the optional Fuck Claude program replaces Claude Code.
+- [Model providers and Fuck Claude](explanation/models.md) — How each project's sessions talk to Claude, GLM, MiniMax, DeepSeek or Amazon Bedrock, and how the optional Fuck Claude program replaces Claude Code.
 - [Network connections and certificates](explanation/network-connections.md) — How Pult makes HTTPS requests, why macOS checks the certificates, and what happens when a certificate is not trusted.
 - [Parallel sessions and the ideas file](explanation/parallel-sessions.md) — How the sessions of one split project learn about each other through Pult's journal, and how every session learns about the project's ideas file.
 - [Projects and folders](explanation/projects-and-folders.md) — What a project is in Pult, the main folder, subprojects, names in Pult, and how a folder moves together with everything Claude Code remembers about it.

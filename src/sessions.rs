@@ -287,14 +287,17 @@ pub fn launch_args(start: Start, session_id: &str, name: &str, settings: &str, m
 /// The model a resumed session has to be told explicitly. On `--resume` Claude Code goes back to the model of the
 /// conversation's last answer (`requestedModel`) — after the project moved from GLM to Claude that is a GLM model,
 /// which Anthropic doesn't serve (and the same between any two providers). Then: Claude — the model chosen in Claude
-/// Code's settings (`opus` without one); GLM and MiniMax — `opus`, which their settings turn into their own model.
+/// Code's settings (`opus` without one); GLM, MiniMax, DeepSeek and Bedrock — `opus`, which their settings turn into
+/// their own model.
 pub fn model_override(last: Option<&str>, provider: crate::models::Provider, chosen: Option<&str>) -> Option<String> {
     if crate::models::provider_of_model(last?) == provider {
         return None;
     }
     match provider {
         crate::models::Provider::Claude => Some(chosen.filter(|model| !model.is_empty()).unwrap_or("opus").to_string()),
-        crate::models::Provider::Glm | crate::models::Provider::Minimax | crate::models::Provider::Deepseek => Some("opus".to_string()),
+        crate::models::Provider::Glm | crate::models::Provider::Minimax | crate::models::Provider::Deepseek | crate::models::Provider::Bedrock => {
+            Some("opus".to_string())
+        }
     }
 }
 

@@ -86,8 +86,37 @@ struct ModelsUi {
     ds_key: Entity<InputState>,
     ds_check: Check,
     ds_connecting: bool,
+    /// Bedrock's key field, its check and its "Connect Bedrock…", the same again; and the check of each of its two
+    /// models (they are chosen from a list, and AWS can list a model the account can't use).
+    br_key: Entity<InputState>,
+    br_check: Check,
+    br_connecting: bool,
+    br_main: ModelState,
+    br_small: ModelState,
     /// The login shell sets its own `ANTHROPIC_*` variables (found once, in the background).
     shell_env: bool,
+    /// The login shell sends Claude Code to Bedrock (`CLAUDE_CODE_USE_BEDROCK`, `AWS_BEARER_TOKEN_BEDROCK`).
+    bedrock_shell: bool,
+}
+
+/// Where the check of a chosen Bedrock model stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModelState {
+    Idle,
+    Checking,
+    Open,
+    Closed,
+    Offline,
+}
+
+impl From<models::ModelCheck> for ModelState {
+    fn from(check: models::ModelCheck) -> Self {
+        match check {
+            models::ModelCheck::Open => ModelState::Open,
+            models::ModelCheck::Closed => ModelState::Closed,
+            models::ModelCheck::Rejected | models::ModelCheck::Offline => ModelState::Offline,
+        }
+    }
 }
 
 /// The "Languages" page: what is in place per language (`None` — still checking), the step each install is on,
@@ -1427,6 +1456,7 @@ impl SettingsView {
                 let _ = view.update(cx, |this, cx| match provider {
                     models::Provider::Minimax => this.minimax_key_commit(true, cx),
                     models::Provider::Deepseek => this.deepseek_key_commit(true, cx),
+                    models::Provider::Bedrock => this.bedrock_key_commit(true, cx),
                     _ => this.models_key_commit(true, cx),
                 });
             }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
@@ -1438,6 +1468,7 @@ impl SettingsView {
                     let field = match provider {
                         models::Provider::Minimax => this.models.mm_key.clone(),
                         models::Provider::Deepseek => this.models.ds_key.clone(),
+                        models::Provider::Bedrock => this.models.br_key.clone(),
                         _ => this.models.key.clone(),
                     };
                     field.update(cx, |key, cx| key.set_value(saved.clone(), window, cx));
@@ -1508,7 +1539,7 @@ impl SettingsView {
         let key_item = key_row(
             self.models.key.clone(),
             self.models.check,
-            KeyNotes { empty: t("models.key_empty"), offline: t("models.key_offline"), no_balance: None },
+            KeyNotes { empty: t("models.key_empty"), offline: t("models.key_offline"), no_balance: None, rejected: None },
             self.key_actions("models-glm-key", config.key.clone(), models::Provider::Glm, cx),
             cx,
         );
@@ -1609,6 +1640,7 @@ impl SettingsView {
                 empty: t("models.mm_key_empty"),
                 offline: t("models.mm_key_offline"),
                 no_balance: Some((t("models.mm_key_no_balance"), t("models.mm_plan_link"), models::MINIMAX_PLAN_URL)),
+                rejected: None,
             },
             self.key_actions("models-mm-key", config.minimax.key.clone(), models::Provider::Minimax, cx),
             cx,
@@ -1701,6 +1733,7 @@ impl SettingsView {
                 empty: t("models.ds_key_empty"),
                 offline: t("models.ds_key_offline"),
                 no_balance: Some((t("models.ds_key_no_balance"), t("models.ds_keys_link"), models::DEEPSEEK_KEYS_URL)),
+                rejected: None,
             },
             self.key_actions("models-ds-key", config.deepseek.key.clone(), models::Provider::Deepseek, cx),
             cx,
@@ -1782,10 +1815,17 @@ impl SettingsView {
             }));
         }
 
-        let mut page =
-            SettingPage::new(t("models.page")).icon(Icon::new(AssetIcon::Bot)).group(claude).group(glm).group(minimax).group(deepseek);
+        let bedrock = self.bedrock_group(&config, cx);
+        let br_connected = config.connected(models::Provider::Bedrock);
+        let mut page = SettingPage::new(t("models.page"))
+            .icon(Icon::new(AssetIcon::Bot))
+            .group(claude)
+            .group(glm)
+            .group(minimax)
+            .group(deepseek)
+            .group(bedrock);
         // Warnings concern every provider that isn't Claude: once, under all of them.
-        if connected || mm_connected || ds_connected {
+        if connected || mm_connected || ds_connected || br_connected {
             let mut warnings = Vec::new();
             if self.models.shell_env {
                 warnings.push(SettingItem::render(|_, _, _| Alert::warning("models-shell", t("models.warn_shell")).into_any_element()));
@@ -1799,6 +1839,247 @@ impl SettingsView {
             }
         }
         page
+    }
+
+    /// Amazon Bedrock: Claude through a company's AWS account — a region, a Bedrock API key and two models from the
+    /// list AWS gives for the key. Not connected / connecting / connected, as the other providers; the warning about the
+    /// shell is shown in every state (the company's instruction tells people to put Bedrock in `~/.zshrc`).
+    fn bedrock_group(&self, config: &models::Config, cx: &mut Context<Self>) -> SettingGroup {
+        let workspace = self.workspace.clone();
+        let view = cx.entity().downgrade();
+        let connected = config.connected(models::Provider::Bedrock);
+        let connecting = self.models.br_connecting && !connected;
+        let mut group = SettingGroup::new().item(group_heading(t("models.br_group")));
+
+        let region_item = {
+            let (region, write, view) = (config.bedrock.region.clone(), workspace.clone(), view.clone());
+            let mut options: Vec<(SharedString, SharedString)> =
+                models::BEDROCK_REGIONS.iter().map(|code| ((*code).into(), region_label(code).into())).collect();
+            if !models::BEDROCK_REGIONS.contains(&region.as_str()) {
+                options.insert(0, (region.clone().into(), region.clone().into()));
+            }
+            SettingItem::new(
+                t("models.br_region_title"),
+                SettingField::scrollable_dropdown(options, move |_| region.clone().into(), move |value, cx| {
+                    let region = value.to_string();
+                    edit_config(&write, cx, move |config| {
+                        // The list belongs to the region it was asked in.
+                        config.bedrock.region = region;
+                        config.bedrock.models.clear();
+                    });
+                    let _ = view.update(cx, |view, cx| view.bedrock_key_commit(true, cx));
+                }),
+            )
+            .description(t("models.br_region_hint"))
+        };
+        let key_item = key_row(
+            self.models.br_key.clone(),
+            self.models.br_check,
+            KeyNotes {
+                empty: t("models.br_key_empty"),
+                offline: t("models.br_key_offline"),
+                no_balance: None,
+                rejected: Some(t("models.br_key_rejected")),
+            },
+            self.key_actions("models-br-key", config.bedrock.key.clone(), models::Provider::Bedrock, cx),
+            cx,
+        );
+
+        if connected {
+            let projects =
+                workspace.upgrade().map(|workspace| workspace.read(cx).projects_on(models::Provider::Bedrock)).unwrap_or_default();
+            let disconnect = disconnect_handler(view.clone(), workspace.clone(), models::Provider::Bedrock, projects);
+            let choices = config.bedrock.choices();
+            let options: Vec<(SharedString, SharedString)> = choices
+                .iter()
+                .map(|model| {
+                    let label = if model.legacy { tr!("models.br_legacy", name = model.name) } else { model.name.clone() };
+                    (model.id.clone().into(), label.into())
+                })
+                .collect();
+            let name_of = |id: &str| choices.iter().find(|model| model.id == id).map(|model| model.name.clone()).unwrap_or_else(|| id.to_string());
+            let (main, small) = (config.bedrock.main_model(), config.bedrock.small_model());
+            let model_item = |role: Role, current: String, title: &'static str, hint: &'static str| {
+                let (write, view, options) = (workspace.clone(), view.clone(), options.clone());
+                SettingItem::new(
+                    title,
+                    SettingField::scrollable_dropdown(options, move |_| current.clone().into(), move |value, cx| {
+                        let id = value.to_string();
+                        let stored = id.clone();
+                        edit_config(&write, cx, move |config| match role {
+                            Role::Main => config.bedrock.main = stored,
+                            Role::Small => config.bedrock.small = stored,
+                        });
+                        let _ = view.update(cx, |view, cx| view.bedrock_model_check(role, id, cx));
+                    }),
+                )
+                .description(hint)
+            };
+            group = group
+                .item(region_item)
+                .item(key_item)
+                .item(model_item(Role::Main, main.clone(), t("models.main_title"), t("models.br_main_hint")));
+            if let Some(item) = model_state_row(self.models.br_main, name_of(&main)) {
+                group = group.item(item);
+            }
+            group = group.item(model_item(Role::Small, small.clone(), t("models.small_title"), t("models.br_small_hint")));
+            if let Some(item) = model_state_row(self.models.br_small, name_of(&small)) {
+                group = group.item(item);
+            }
+            group = group.item(SettingItem::render(move |_, _, cx| {
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap_3()
+                    .child(div().flex_1().min_w_0().text_sm().text_color(cx.theme().muted_foreground).child(t("models.br_no_search")))
+                    .child(
+                        Button::new("models-br-disconnect")
+                            .flex_shrink_0()
+                            .label(t("models.br_disconnect"))
+                            .on_click(disconnect.clone()),
+                    )
+            }));
+        } else if connecting {
+            let cancel = {
+                let view = view.clone();
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.models.br_key.update(cx, |key, cx| key.set_value("", window, cx));
+                        this.models.br_check = Check::Idle;
+                        this.models.br_connecting = false;
+                        cx.notify();
+                    });
+                }
+            };
+            group = group.item(region_item).item(key_item).item(SettingItem::render(move |_, _, _| {
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .child(Button::new("models-br-connect-cancel").outline().label(t("common.cancel")).on_click(cancel.clone()))
+            }));
+        } else {
+            let connect = {
+                let view = view.clone();
+                move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.models.br_connecting = true;
+                        this.models.br_key.update(cx, |key, cx| key.focus(window, cx));
+                        cx.notify();
+                    });
+                }
+            };
+            group = group.item(SettingItem::render(move |_, _, cx| {
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Label::new(t("models.glm_off_title")).text_sm())
+                            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("models.br_off_hint"))),
+                    )
+                    .child(
+                        Button::new("models-br-connect")
+                            .primary()
+                            .flex_shrink_0()
+                            .label(t("models.br_connect"))
+                            .on_click(connect.clone()),
+                    )
+            }));
+        }
+        if self.models.bedrock_shell {
+            group = group.item(SettingItem::render(|_, _, _| Alert::warning("models-br-shell", t("models.br_warn_shell")).into_any_element()));
+        }
+        group
+    }
+
+    /// Bedrock's key field was committed (Enter, "Save", a new region): save the key, check it and take the list of
+    /// models AWS gives for it.
+    fn bedrock_key_commit(&mut self, force: bool, cx: &mut Context<Self>) {
+        let value = self.models.br_key.read(cx).value().trim().to_string();
+        let config = models::load(&crate::sync::Paths::real());
+        if value != config.bedrock.key {
+            let key = value.clone();
+            edit_config(&self.workspace, cx, move |config| {
+                config.bedrock.key = key;
+                config.bedrock.models.clear();
+            });
+        } else if !force && matches!(self.models.br_check, Check::Ok | Check::Checking) {
+            return;
+        }
+        self.models.br_main = ModelState::Idle;
+        self.models.br_small = ModelState::Idle;
+        if value.is_empty() {
+            self.models.br_check = Check::Idle;
+            cx.notify();
+            return;
+        }
+        self.models.br_check = Check::Checking;
+        self.models.br_main = ModelState::Checking;
+        self.models.br_small = ModelState::Checking;
+        cx.notify();
+        let (region, main, small) = (config.bedrock.region.clone(), config.bedrock.main.clone(), config.bedrock.small.clone());
+        cx.spawn(async move |this, cx| {
+            let key = value.clone();
+            let result = cx.background_spawn(async move { models::check_bedrock_key(&key, &region, &main, &small) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.models.br_key.read(cx).value().trim() != value {
+                    return;
+                }
+                this.models.br_check = match result.key {
+                    models::KeyCheck::Valid => Check::Ok,
+                    models::KeyCheck::Rejected | models::KeyCheck::NoBalance => Check::Rejected,
+                    models::KeyCheck::Offline => Check::Offline,
+                };
+                this.models.br_main = result.main.map(ModelState::from).unwrap_or(ModelState::Idle);
+                this.models.br_small = result.small.map(ModelState::from).unwrap_or(ModelState::Idle);
+                if this.models.br_check == Check::Rejected {
+                    // A refused key isn't Bedrock connected: it stays in the field, not in the settings.
+                    this.models.br_connecting = true;
+                    this.models.br_main = ModelState::Idle;
+                    this.models.br_small = ModelState::Idle;
+                    edit_config(&this.workspace, cx, |config| config.bedrock.key.clear());
+                } else if !result.models.is_empty() {
+                    let listed = result.models;
+                    edit_config(&this.workspace, cx, move |config| config.bedrock.models = listed);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A Bedrock model was chosen: the smallest request a session makes says whether the account can use it.
+    fn bedrock_model_check(&mut self, role: Role, model: String, cx: &mut Context<Self>) {
+        let config = models::load(&crate::sync::Paths::real());
+        fn state(this: &mut SettingsView, role: Role) -> &mut ModelState {
+            match role {
+                Role::Main => &mut this.models.br_main,
+                Role::Small => &mut this.models.br_small,
+            }
+        }
+        *state(self, role) = ModelState::Checking;
+        cx.notify();
+        let (key, region, asked) = (config.bedrock.key.clone(), config.bedrock.region.clone(), model.clone());
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { models::check_bedrock_model(&key, &region, &asked) }).await;
+            let _ = this.update(cx, |this, cx| {
+                // Another model was chosen meanwhile: the answer is about the one before.
+                let config = models::load(&crate::sync::Paths::real());
+                let now = match role {
+                    Role::Main => config.bedrock.main_model(),
+                    Role::Small => config.bedrock.small_model(),
+                };
+                if now != model {
+                    return;
+                }
+                *state(this, role) = result.into();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// MiniMax's key field was committed (Enter, leaving the field): save the key and check it.
@@ -1985,6 +2266,58 @@ fn memory_page() -> SettingPage {
     )
 }
 
+/// Which of Bedrock's two models.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Main,
+    Small,
+}
+
+/// "eu-central-1 · Frankfurt".
+fn region_label(code: &str) -> String {
+    let city = match code {
+        "eu-central-1" => t("models.br_city_frankfurt"),
+        "eu-west-1" => t("models.br_city_ireland"),
+        "eu-west-3" => t("models.br_city_paris"),
+        "eu-north-1" => t("models.br_city_stockholm"),
+        "eu-south-1" => t("models.br_city_milan"),
+        "us-east-1" => t("models.br_city_virginia"),
+        "us-east-2" => t("models.br_city_ohio"),
+        "us-west-2" => t("models.br_city_oregon"),
+        "ca-central-1" => t("models.br_city_canada"),
+        "ap-northeast-1" => t("models.br_city_tokyo"),
+        "ap-southeast-2" => t("models.br_city_sydney"),
+        "ap-south-1" => t("models.br_city_mumbai"),
+        _ => return code.to_string(),
+    };
+    format!("{code} · {city}")
+}
+
+/// The line under a Bedrock model while it is checked or after a check that found something to say; nothing when it is
+/// open or wasn't checked.
+fn model_state_row(state: ModelState, name: String) -> Option<SettingItem> {
+    let text: SharedString = match state {
+        ModelState::Idle | ModelState::Open => return None,
+        ModelState::Checking => t("models.br_model_checking").into(),
+        ModelState::Closed => tr!("models.br_model_closed", name = name).into(),
+        ModelState::Offline => t("models.br_model_offline").into(),
+    };
+    Some(SettingItem::render(move |_, _, cx| {
+        let muted = cx.theme().muted_foreground;
+        h_flex()
+            .w_full()
+            .items_start()
+            .gap_1p5()
+            .text_sm()
+            .text_color(muted)
+            .when(state == ModelState::Checking, |row| row.child(div().mt_0p5().child(Spinner::new().small())))
+            .when(state != ModelState::Checking, |row| {
+                row.child(Icon::new(AssetIcon::TriangleAlert).small().mt_0p5().text_color(cx.theme().warning))
+            })
+            .child(div().flex_1().min_w_0().child(text.clone()))
+    }))
+}
+
 fn plan_page(id: &'static str, label: &'static str, url: &'static str) -> impl IntoElement {
     h_flex().child(Button::new(id).link().label(label).on_click(move |_, _, cx| cx.open_url(url)))
 }
@@ -1999,6 +2332,8 @@ struct KeyNotes {
     /// as the link's label and address. MiniMax only: its standard platform keys don't spend the M Plan quota and
     /// Credits. `None` where one kind of key is all the provider has.
     no_balance: Option<(&'static str, &'static str, &'static str)>,
+    /// What a refused key means, where the generic words don't say it (Bedrock: an expired key or another region).
+    rejected: Option<&'static str>,
 }
 
 /// The "API key" row of a provider: the masked field and a line saying where its check stands.
@@ -2025,7 +2360,7 @@ fn key_row(key: Entity<InputState>, check: Check, notes: KeyNotes, actions: KeyA
             // Typed but not saved: say so, and how to save or put the saved key back.
             (Check::Idle | Check::Ok | Check::Offline, _) if edited => (t("models.key_unsaved"), None),
             (Check::Ok, _) => (t("models.key_ok"), None),
-            (Check::Rejected, _) | (Check::NoBalance, None) => (t("models.key_rejected"), None),
+            (Check::Rejected, _) | (Check::NoBalance, None) => (notes.rejected.unwrap_or(t("models.key_rejected")), None),
             (Check::Offline, _) => (notes.offline, None),
             (Check::NoBalance, Some((text, label, url))) => (text, Some((label, url))),
             (Check::Idle, Some((_, label, url))) if !has_key => (notes.empty, Some((label, url))),
@@ -2111,6 +2446,7 @@ fn disconnect_handler(
                         let (key, check, connecting) = match provider {
                             models::Provider::Minimax => (&models.mm_key, &mut models.mm_check, &mut models.mm_connecting),
                             models::Provider::Deepseek => (&models.ds_key, &mut models.ds_check, &mut models.ds_connecting),
+                            models::Provider::Bedrock => (&models.br_key, &mut models.br_check, &mut models.br_connecting),
                             _ => (&models.key, &mut models.check, &mut models.connecting),
                         };
                         *check = Check::Idle;
@@ -2405,6 +2741,20 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
                     _ => {}
                 }
             }));
+            let saved_br = models::load(&crate::sync::Paths::real()).bedrock.key;
+            let br_key = cx.new(|cx| {
+                let mut state = InputState::new(window, cx).placeholder(t("models.br_key_placeholder")).default_value(saved_br.clone());
+                state.set_masked(true, window, cx);
+                state
+            });
+            subscriptions.push(cx.subscribe_in(&br_key, window, |this: &mut SettingsView, _, event: &InputEvent, _, cx| {
+                // Saved only on purpose — Enter or "Save" — never by leaving the field.
+                match event {
+                    InputEvent::PressEnter { .. } => this.bedrock_key_commit(false, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                }
+            }));
             let mut view = SettingsView {
                 workspace,
                 sync: SyncUi { address, phase, busy: false, pushing: false, error: None, server: None, ticks: 0, sent_at: 0 },
@@ -2418,7 +2768,13 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
                     ds_key,
                     ds_check: Check::Idle,
                     ds_connecting: std::env::var("PULT_DS_TYPED").is_ok(),
+                    br_key,
+                    br_check: Check::Idle,
+                    br_connecting: false,
+                    br_main: ModelState::Idle,
+                    br_small: ModelState::Idle,
                     shell_env: false,
+                    bedrock_shell: false,
                 },
                 languages: LanguagesUi { statuses: None, busy: Default::default(), errors: Default::default() },
                 fclaude: FclaudeUi {
@@ -2434,9 +2790,14 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
             };
             // Does the login shell set its own `ANTHROPIC_*`? It starts a shell the first time — not on the window's thread.
             cx.spawn(async move |this, cx| {
-                let found = cx.background_spawn(async { sessions::login_has_any(&models::SHELL_NAMES) }).await;
+                let (found, bedrock) = cx
+                    .background_spawn(async {
+                        (sessions::login_has_any(&models::SHELL_NAMES), sessions::login_has_any(&models::BEDROCK_SHELL_NAMES))
+                    })
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     this.models.shell_env = found;
+                    this.models.bedrock_shell = bedrock;
                     cx.notify();
                 });
             })

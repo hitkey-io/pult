@@ -18,6 +18,11 @@
 //! MiniMax works the same way (0.8.0): its key is in `models.json` → `minimax`, its sessions start with
 //! `minimax-session.json`. The values are the ones MiniMax gives for Claude Code on its M Plan (one address, one model),
 //! so there is neither a plan nor a model to choose.
+//!
+//! Amazon Bedrock (0.11.0) is Claude through a company's AWS account: a Bedrock API key and a region. Its session file
+//! turns on Claude Code's own Bedrock mode (`CLAUDE_CODE_USE_BEDROCK`, `AWS_REGION`, `AWS_BEARER_TOKEN_BEDROCK`) and names
+//! the main and the light model. The models offered are the ones AWS lists for the key in that region (`bedrock_models`),
+//! each by the inference profile it is called through.
 
 use std::{
     collections::BTreeMap,
@@ -60,6 +65,7 @@ pub enum Provider {
     Glm,
     Minimax,
     Deepseek,
+    Bedrock,
 }
 
 /// Where DeepSeek serves the Anthropic protocol.
@@ -91,6 +97,133 @@ const MINIMAX_TRIAL_TOKENS: u32 = 16;
 pub struct Minimax {
     #[serde(default)]
     pub key: String,
+}
+
+/// The region Bedrock starts in: the one the company's key was given for.
+pub const BEDROCK_REGION: &str = "eu-central-1";
+/// The regions offered, in the order of the menu.
+pub const BEDROCK_REGIONS: [&str; 12] = [
+    "eu-central-1",
+    "eu-west-1",
+    "eu-west-3",
+    "eu-north-1",
+    "eu-south-1",
+    "us-east-1",
+    "us-east-2",
+    "us-west-2",
+    "ca-central-1",
+    "ap-northeast-1",
+    "ap-southeast-2",
+    "ap-south-1",
+];
+/// What a request of a check may write.
+const BEDROCK_TRIAL_TOKENS: u32 = 16;
+
+/// A Claude model Bedrock offers: what the session is told (`id`, an inference profile where there is one), what the
+/// menu shows, and whether AWS is retiring it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BedrockModel {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub legacy: bool,
+}
+
+/// Bedrock in `models.json`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Bedrock {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default = "default_region")]
+    pub region: String,
+    /// Gets Sonnet and Opus. Empty — the default (Sonnet 5): the key is a company's, Opus costs several times more.
+    #[serde(default)]
+    pub main: String,
+    /// Gets Haiku and subagents. Empty — Haiku 5.5.
+    #[serde(default)]
+    pub small: String,
+    /// The models AWS listed for the key in `region` at the last check.
+    #[serde(default)]
+    pub models: Vec<BedrockModel>,
+}
+
+fn default_region() -> String {
+    BEDROCK_REGION.into()
+}
+
+impl Default for Bedrock {
+    fn default() -> Self {
+        Self { key: String::new(), region: default_region(), main: String::new(), small: String::new(), models: Vec::new() }
+    }
+}
+
+impl Bedrock {
+    /// The models to choose from: the ones AWS listed, else the ones known to be there.
+    pub fn choices(&self) -> Vec<BedrockModel> {
+        if self.models.is_empty() { known_bedrock_models(&self.region) } else { self.models.clone() }
+    }
+
+    fn pick(&self, chosen: &str, wanted: &str) -> String {
+        let choices = self.choices();
+        if !chosen.is_empty() && choices.iter().any(|model| model.id == chosen) {
+            return chosen.to_string();
+        }
+        choices
+            .iter()
+            .find(|model| model.name.eq_ignore_ascii_case(wanted))
+            .or_else(|| choices.iter().find(|model| !model.legacy))
+            .map(|model| model.id.clone())
+            .unwrap_or_else(|| if chosen.is_empty() { format!("{}anthropic.claude-sonnet-5", geo_prefix(&self.region)) } else { chosen.to_string() })
+    }
+
+    /// The main model in effect.
+    pub fn main_model(&self) -> String {
+        self.pick(&self.main, "Claude Sonnet 5")
+    }
+
+    /// The light model in effect.
+    pub fn small_model(&self) -> String {
+        self.pick(&self.small, "Claude Haiku 5.5")
+    }
+}
+
+/// The prefix of the region's own inference profiles: `eu.` for Europe, `us.` for the Americas, `apac.` for Asia.
+fn geo_prefix(region: &str) -> &'static str {
+    if region.starts_with("eu-") {
+        "eu."
+    } else if region.starts_with("us-") || region.starts_with("ca-") {
+        "us."
+    } else {
+        "apac."
+    }
+}
+
+/// The Claude models Bedrock had on 20.12.2026 (the list AWS gave for the company's key in eu-central-1): used until
+/// AWS answers for the key itself. Fable is called through the global profile only.
+fn known_bedrock_models(region: &str) -> Vec<BedrockModel> {
+    let geo = geo_prefix(region);
+    let model = |id: &str, name: &str, global: bool, legacy: bool| BedrockModel {
+        id: format!("{}anthropic.{id}", if global { "global." } else { geo }),
+        name: name.into(),
+        legacy,
+    };
+    vec![
+        model("claude-opus-5-5", "Claude Opus 5.5", false, false),
+        model("claude-opus-5", "Claude Opus 5", false, false),
+        model("claude-opus-4-8", "Claude Opus 4.8", false, false),
+        model("claude-opus-4-7", "Claude Opus 4.7", false, false),
+        model("claude-opus-4-6-v1", "Claude Opus 4.6", false, false),
+        model("claude-sonnet-5-5", "Claude Sonnet 5.5", false, false),
+        model("claude-sonnet-5", "Claude Sonnet 5", false, false),
+        model("claude-sonnet-4-6", "Claude Sonnet 4.6", false, false),
+        model("claude-haiku-5-5", "Claude Haiku 5.5", false, false),
+        model("claude-haiku-4-5-20251001-v1:0", "Claude Haiku 4.5", false, false),
+        model("claude-fable-5-2", "Claude Fable 5.2", true, false),
+        model("claude-fable-5-1", "Claude Fable 5.1", true, false),
+        model("claude-fable-5", "Claude Fable 5", true, false),
+        model("claude-opus-4-5-20251101-v1:0", "Claude Opus 4.5", false, true),
+        model("claude-sonnet-4-5-20250929-v1:0", "Claude Sonnet 4.5", false, true),
+    ]
 }
 
 /// DeepSeek in `models.json`.
@@ -159,6 +292,8 @@ pub struct Config {
     pub minimax: Minimax,
     #[serde(default)]
     pub deepseek: Deepseek,
+    #[serde(default)]
+    pub bedrock: Bedrock,
 }
 
 impl Default for Config {
@@ -173,6 +308,7 @@ impl Default for Config {
             disconnected: false,
             minimax: Minimax::default(),
             deepseek: Deepseek::default(),
+            bedrock: Bedrock::default(),
         }
     }
 }
@@ -189,6 +325,7 @@ impl Config {
             Provider::Glm => self.has_key(),
             Provider::Minimax => !self.minimax.key.trim().is_empty(),
             Provider::Deepseek => !self.deepseek.key.trim().is_empty(),
+            Provider::Bedrock => !self.bedrock.key.trim().is_empty(),
         }
     }
 }
@@ -373,6 +510,23 @@ fn deepseek_env(config: &Config) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// Claude Code's own Bedrock mode with the company's key and region, and the two models chosen. Claude Code turns off
+/// its traffic meant for Anthropic by itself in this mode.
+fn bedrock_env(config: &Config) -> Vec<(&'static str, String)> {
+    let bedrock = &config.bedrock;
+    let (main, small) = (bedrock.main_model(), bedrock.small_model());
+    vec![
+        ("CLAUDE_CODE_USE_BEDROCK", "1".into()),
+        ("AWS_REGION", bedrock.region.trim().to_string()),
+        ("AWS_BEARER_TOKEN_BEDROCK", bedrock.key.trim().to_string()),
+        ("ANTHROPIC_MODEL", main.clone()),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", main.clone()),
+        ("ANTHROPIC_DEFAULT_SONNET_MODEL", main),
+        ("ANTHROPIC_DEFAULT_HAIKU_MODEL", small.clone()),
+        ("CLAUDE_CODE_SUBAGENT_MODEL", small),
+    ]
+}
+
 /// Point Claude Code at `to`. The settings of GLM (`models.json`) are read here; a missing key is an error.
 pub fn apply(paths: &Paths, to: Provider) -> Result<(), String> {
     let mut config = load(paths);
@@ -404,7 +558,7 @@ pub fn apply(paths: &Paths, to: Provider) -> Result<(), String> {
             }
             write_settings(paths, &settings)
         }
-        Provider::Minimax | Provider::Deepseek => Err("the global switch is GLM's only".into()),
+        Provider::Minimax | Provider::Deepseek | Provider::Bedrock => Err("the global switch is GLM's only".into()),
         Provider::Claude => {
             for name in MANAGED {
                 match config.saved.as_ref().and_then(|saved| saved.get(name)) {
@@ -452,6 +606,10 @@ pub fn disconnect(paths: &Paths, provider: Provider) -> Result<(), String> {
         }
         Provider::Minimax => config.minimax.key.clear(),
         Provider::Deepseek => config.deepseek.key.clear(),
+        Provider::Bedrock => {
+            config.bedrock.key.clear();
+            config.bedrock.models.clear();
+        }
     }
     save(paths, &config)?;
     if let Some(file) = session_file(provider) {
@@ -460,11 +618,13 @@ pub fn disconnect(paths: &Paths, provider: Provider) -> Result<(), String> {
     Ok(())
 }
 
-/// The provider whose model this is: `glm-…` — GLM, `MiniMax-…` — MiniMax, `deepseek-…` — DeepSeek, anything else —
-/// Claude.
+/// The provider whose model this is: `glm-…` — GLM, `MiniMax-…` — MiniMax, `deepseek-…` — DeepSeek, a Bedrock id
+/// (`eu.anthropic.claude-…`, `anthropic.claude-…`, an `arn:aws:bedrock:` one) — Bedrock, anything else — Claude.
 pub fn provider_of_model(model: &str) -> Provider {
     let model = model.to_ascii_lowercase();
-    if model.starts_with("glm") {
+    if model.contains("anthropic.claude") || model.starts_with("arn:aws:bedrock") {
+        Provider::Bedrock
+    } else if model.starts_with("glm") {
         Provider::Glm
     } else if model.starts_with("minimax") {
         Provider::Minimax
@@ -481,6 +641,7 @@ pub fn provider_name(provider: Provider) -> &'static str {
         Provider::Glm => crate::i18n::t("models.glm"),
         Provider::Minimax => crate::i18n::t("models.minimax"),
         Provider::Deepseek => crate::i18n::t("models.deepseek"),
+        Provider::Bedrock => crate::i18n::t("models.bedrock"),
     }
 }
 
@@ -490,6 +651,7 @@ pub fn provider_key(provider: Provider) -> &'static str {
         Provider::Glm => "glm",
         Provider::Minimax => "minimax",
         Provider::Deepseek => "deepseek",
+        Provider::Bedrock => "bedrock",
     }
 }
 
@@ -499,6 +661,7 @@ pub fn provider_from_key(key: &str) -> Option<Provider> {
         "glm" => Some(Provider::Glm),
         "minimax" => Some(Provider::Minimax),
         "deepseek" => Some(Provider::Deepseek),
+        "bedrock" => Some(Provider::Bedrock),
         _ => None,
     }
 }
@@ -509,6 +672,8 @@ const GLM_SESSION: &str = "glm-session.json";
 const MINIMAX_SESSION: &str = "minimax-session.json";
 /// The settings file DeepSeek sessions are started with.
 const DEEPSEEK_SESSION: &str = "deepseek-session.json";
+/// The settings file Bedrock sessions are started with.
+const BEDROCK_SESSION: &str = "bedrock-session.json";
 
 fn session_file(provider: Provider) -> Option<&'static str> {
     match provider {
@@ -516,6 +681,7 @@ fn session_file(provider: Provider) -> Option<&'static str> {
         Provider::Glm => Some(GLM_SESSION),
         Provider::Minimax => Some(MINIMAX_SESSION),
         Provider::Deepseek => Some(DEEPSEEK_SESSION),
+        Provider::Bedrock => Some(BEDROCK_SESSION),
     }
 }
 
@@ -532,6 +698,7 @@ pub fn write_session(paths: &Paths, provider: Provider) -> Result<PathBuf, Strin
     let vars = match provider {
         Provider::Glm => glm_env(&config),
         Provider::Deepseek => deepseek_env(&config),
+        Provider::Bedrock => bedrock_env(&config),
         _ => minimax_env(&config),
     };
     let mut settings: Value = serde_json::from_str(crate::sessions::SHARED_CHECKOUT[1]).unwrap_or_else(|_| json!({}));
@@ -548,7 +715,7 @@ pub fn write_session(paths: &Paths, provider: Provider) -> Result<PathBuf, Strin
 pub fn session_flag(paths: &Paths, provider: Provider) -> Result<String, String> {
     match provider {
         Provider::Claude => Ok(crate::sessions::SHARED_CHECKOUT[1].to_string()),
-        Provider::Glm | Provider::Minimax | Provider::Deepseek => {
+        Provider::Glm | Provider::Minimax | Provider::Deepseek | Provider::Bedrock => {
             write_session(paths, provider).map(|path| path.to_string_lossy().into_owned())
         }
     }
@@ -557,7 +724,7 @@ pub fn session_flag(paths: &Paths, provider: Provider) -> Result<String, String>
 /// Keep the session files in step with the saved keys and models (sessions read them when they start).
 pub fn refresh_sessions(paths: &Paths) {
     let config = load(paths);
-    for provider in [Provider::Glm, Provider::Minimax, Provider::Deepseek] {
+    for provider in [Provider::Glm, Provider::Minimax, Provider::Deepseek, Provider::Bedrock] {
         let file = session_file(provider).expect("not Claude");
         if paths.app.join(file).exists() || config.connected(provider) {
             let _ = write_session(paths, provider);
@@ -585,6 +752,10 @@ pub fn migrate_global(paths: &Paths) -> bool {
 
 /// Names that matter in the shell environment.
 pub const SHELL_NAMES: [&str; 3] = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
+/// Names that send Claude Code to Bedrock from the shell: then every project goes there, Claude's too (the company's
+/// instruction tells people to put them in `~/.zshrc`).
+pub const BEDROCK_SHELL_NAMES: [&str; 2] = ["CLAUDE_CODE_USE_BEDROCK", "AWS_BEARER_TOKEN_BEDROCK"];
 
 /// `model` in the Claude Code settings: a full Claude name doesn't work through GLM or MiniMax.
 pub fn pinned_claude_model(paths: &Paths) -> Option<String> {
@@ -673,6 +844,135 @@ fn classify_trial<E>(status: Result<u16, E>) -> KeyCheck {
         Ok(401 | 403) => KeyCheck::Rejected,
         _ => KeyCheck::Valid,
     }
+}
+
+/// What a check of a Bedrock model found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelCheck {
+    /// A request went through (or AWS only asked to slow down: the model is there).
+    Open,
+    /// AWS lists the model, but the account can't use it: no Marketplace subscription, or the id isn't served here.
+    Closed,
+    /// The key itself was refused.
+    Rejected,
+    /// No answer that says anything.
+    Offline,
+}
+
+/// What checking a Bedrock key found: the key, the models AWS lists for it, and the checks of the two models in effect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BedrockCheck {
+    pub key: KeyCheck,
+    pub models: Vec<BedrockModel>,
+    pub main: Option<ModelCheck>,
+    pub small: Option<ModelCheck>,
+}
+
+fn bedrock_control(region: &str) -> String {
+    format!("https://bedrock.{region}.amazonaws.com")
+}
+
+/// Whether Bedrock accepts the key in `region`, and which Claude models it offers there. Blocking — run it in the
+/// background. The list (free) says whether the key is a key; then the two models in effect get the smallest request a
+/// session makes, which says whether they can be called with it (a closed model costs nothing).
+pub fn check_bedrock_key(key: &str, region: &str, main: &str, small: &str) -> BedrockCheck {
+    let agent = check_agent();
+    let get = |path: &str| -> Result<(u16, Option<Value>), ()> {
+        let request = agent.get(format!("{}{path}", bedrock_control(region))).header("Authorization", format!("Bearer {}", key.trim()));
+        let mut response = request.call().map_err(|_| ())?;
+        let status = response.status().as_u16();
+        let body = response.body_mut().read_to_string().ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        Ok((status, body))
+    };
+    let listed = get("/foundation-models?byProvider=anthropic");
+    let verdict = classify(listed.as_ref().map(|(status, _)| *status));
+    if verdict != KeyCheck::Valid {
+        return BedrockCheck { key: verdict, models: Vec::new(), main: None, small: None };
+    }
+    let profiles = get("/inference-profiles?typeEquals=SYSTEM_DEFINED&maxResults=1000").ok().and_then(|(status, body)| (status == 200).then_some(body).flatten());
+    let models = listed.ok().and_then(|(_, body)| body).map(|body| bedrock_models(&body, profiles.as_ref(), region)).unwrap_or_default();
+    let probe = Bedrock { region: region.into(), models: models.clone(), main: main.into(), small: small.into(), ..Bedrock::default() };
+    let small = check_bedrock_model(key, region, &probe.small_model());
+    let verdict = if small == ModelCheck::Rejected { KeyCheck::Rejected } else { KeyCheck::Valid };
+    let main = (verdict == KeyCheck::Valid).then(|| check_bedrock_model(key, region, &probe.main_model()));
+    BedrockCheck { key: verdict, models, main, small: Some(small) }
+}
+
+/// Whether `model` can be called with the key: the smallest request a session makes. Blocking. It costs a few tokens
+/// of the company's money when the model is open.
+pub fn check_bedrock_model(key: &str, region: &str, model: &str) -> ModelCheck {
+    let body = json!({"messages": [{"role": "user", "content": [{"text": "Reply with exactly: OK"}]}], "inferenceConfig": {"maxTokens": BEDROCK_TRIAL_TOKENS}}).to_string();
+    let url = format!("https://bedrock-runtime.{region}.amazonaws.com/model/{}/converse", model.replace(':', "%3A"));
+    let request = check_agent().post(url).header("Authorization", format!("Bearer {}", key.trim())).content_type("application/json").send(body);
+    let Ok(mut response) = request else {
+        return ModelCheck::Offline;
+    };
+    let status = response.status().as_u16();
+    let text = response.body_mut().read_to_string().unwrap_or_default();
+    bedrock_model_verdict(status, &text)
+}
+
+/// What Bedrock's answer to a model request says. 403 is two things: a model the account has no subscription for
+/// ("Model access is denied …", the Marketplace) and a refused key; 400 is an id the region doesn't serve.
+fn bedrock_model_verdict(status: u16, body: &str) -> ModelCheck {
+    let lower = body.to_ascii_lowercase();
+    match status {
+        200..=299 | 429 => ModelCheck::Open,
+        403 if lower.contains("model access is denied") || lower.contains("marketplace") => ModelCheck::Closed,
+        400 | 404 if lower.contains("model") => ModelCheck::Closed,
+        401 | 403 => ModelCheck::Rejected,
+        _ if lower.contains("throttl") => ModelCheck::Open,
+        _ => ModelCheck::Offline,
+    }
+}
+
+/// The Claude models of AWS's answers: one per foundation model, called through the region's own inference profile
+/// where there is one, else the global one, else directly. Ordered Opus, Sonnet, Haiku, Fable, newest first, the ones
+/// AWS is retiring last.
+pub fn bedrock_models(listed: &Value, profiles: Option<&Value>, region: &str) -> Vec<BedrockModel> {
+    let profile_ids: Vec<String> = profiles
+        .and_then(|profiles| profiles.get("inferenceProfileSummaries"))
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(|profile| profile.get("inferenceProfileId")?.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let geo = geo_prefix(region);
+    let mut models: Vec<BedrockModel> = listed
+        .get("modelSummaries")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|model| {
+                    let base = model.get("modelId")?.as_str()?;
+                    if !base.starts_with("anthropic.") {
+                        return None;
+                    }
+                    let name = model.get("modelName").and_then(Value::as_str).unwrap_or(base).to_string();
+                    let legacy = model.pointer("/modelLifecycle/status").and_then(Value::as_str) == Some("LEGACY");
+                    let ids: Vec<&String> = profile_ids.iter().filter(|id| id.split_once('.').is_some_and(|(_, rest)| rest == base)).collect();
+                    let id = ids
+                        .iter()
+                        .find(|id| id.starts_with(geo))
+                        .or_else(|| ids.iter().find(|id| !id.starts_with("global.")))
+                        .or_else(|| ids.iter().find(|id| id.starts_with("global.")))
+                        .map(|id| (*id).clone())
+                        .unwrap_or_else(|| base.to_string());
+                    Some(BedrockModel { id, name, legacy })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let family = |name: &str| {
+        let lower = name.to_lowercase();
+        ["opus", "sonnet", "haiku", "fable"].iter().position(|family| lower.contains(family)).unwrap_or(4)
+    };
+    let version = |name: &str| -> Vec<u32> {
+        name.split(|c: char| !c.is_ascii_digit() && c != '.').filter(|part| !part.is_empty()).flat_map(|part| part.split('.').filter_map(|n| n.parse().ok())).collect()
+    };
+    models.sort_by(|a, b| {
+        (a.legacy, family(&a.name)).cmp(&(b.legacy, family(&b.name))).then_with(|| version(&b.name).cmp(&version(&a.name))).then_with(|| a.name.cmp(&b.name))
+    });
+    models.dedup_by(|a, b| a.id == b.id);
+    models
 }
 
 fn classify<E>(status: Result<u16, E>) -> KeyCheck {
@@ -771,6 +1071,110 @@ mod tests {
         assert_eq!(load(&paths).minimax.key, "mm-key");
         assert!(!adopt_minimax_key(&paths), "once");
         assert_eq!(settings(&paths), file, "the file is left alone");
+    }
+
+    #[test]
+    fn a_bedrock_project_gets_claude_codes_bedrock_mode() {
+        let paths = scratch("bedrock");
+        assert!(session_flag(&paths, Provider::Bedrock).is_err(), "no key — no Bedrock");
+        let mut config = Config::default();
+        config.bedrock.key = " ABSK-test ".into();
+        save(&paths, &config).unwrap();
+        let flag = session_flag(&paths, Provider::Bedrock).unwrap();
+        assert!(flag.ends_with(BEDROCK_SESSION));
+        let file: Value = serde_json::from_str(&fs::read_to_string(&flag).unwrap()).unwrap();
+        let env = &file["env"];
+        assert_eq!(file["worktree"]["bgIsolation"], "none");
+        assert_eq!(env["CLAUDE_CODE_USE_BEDROCK"], "1");
+        assert_eq!(env["AWS_REGION"], "eu-central-1");
+        assert_eq!(env["AWS_BEARER_TOKEN_BEDROCK"], "ABSK-test");
+        // Nothing listed yet: the known models, Sonnet 5 and Haiku 5.5 by default.
+        assert_eq!(env["ANTHROPIC_MODEL"], "eu.anthropic.claude-sonnet-5");
+        assert_eq!(env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "eu.anthropic.claude-sonnet-5");
+        assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "eu.anthropic.claude-haiku-5-5");
+        assert_eq!(env["CLAUDE_CODE_SUBAGENT_MODEL"], "eu.anthropic.claude-haiku-5-5");
+        assert!(env.get("ANTHROPIC_BASE_URL").is_none());
+        let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&flag).unwrap().permissions()) & 0o777;
+        assert_eq!(mode, 0o600, "the file holds the key");
+        // A chosen model the list no longer has falls back to the default.
+        config.bedrock.main = "global.anthropic.claude-fable-5-2".into();
+        config.bedrock.small = "eu.anthropic.claude-gone".into();
+        save(&paths, &config).unwrap();
+        let file: Value = serde_json::from_str(&fs::read_to_string(session_flag(&paths, Provider::Bedrock).unwrap()).unwrap()).unwrap();
+        assert_eq!(file["env"]["ANTHROPIC_MODEL"], "global.anthropic.claude-fable-5-2");
+        assert_eq!(file["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "eu.anthropic.claude-haiku-5-5");
+        assert_eq!(provider_of_model("eu.anthropic.claude-sonnet-5"), Provider::Bedrock);
+        assert_eq!(provider_of_model("global.anthropic.claude-fable-5-2"), Provider::Bedrock);
+        assert_eq!(provider_from_key(provider_key(Provider::Bedrock)), Some(Provider::Bedrock));
+        disconnect(&paths, Provider::Bedrock).unwrap();
+        assert!(!paths.app.join(BEDROCK_SESSION).exists());
+        assert!(!load(&paths).connected(Provider::Bedrock));
+    }
+
+    #[test]
+    fn bedrocks_list_becomes_the_menu() {
+        let listed = json!({"modelSummaries": [
+            {"modelId": "anthropic.claude-haiku-5-5", "modelName": "Claude Haiku 5.5", "modelLifecycle": {"status": "ACTIVE"}},
+            {"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "modelName": "Claude Sonnet 4.5", "modelLifecycle": {"status": "LEGACY"}},
+            {"modelId": "anthropic.claude-fable-5-2", "modelName": "Claude Fable 5.2", "modelLifecycle": {"status": "ACTIVE"}},
+            {"modelId": "anthropic.claude-sonnet-5", "modelName": "Claude Sonnet 5", "modelLifecycle": {"status": "ACTIVE"}},
+            {"modelId": "anthropic.claude-sonnet-5-5", "modelName": "Claude Sonnet 5.5", "modelLifecycle": {"status": "ACTIVE"}},
+            {"modelId": "anthropic.claude-opus-5", "modelName": "Claude Opus 5", "modelLifecycle": {"status": "ACTIVE"}},
+            {"modelId": "meta.llama", "modelName": "Llama", "modelLifecycle": {"status": "ACTIVE"}}
+        ]});
+        let profiles = json!({"inferenceProfileSummaries": [
+            {"inferenceProfileId": "eu.anthropic.claude-sonnet-5"},
+            {"inferenceProfileId": "global.anthropic.claude-sonnet-5"},
+            {"inferenceProfileId": "eu.anthropic.claude-sonnet-5-5"},
+            {"inferenceProfileId": "global.anthropic.claude-fable-5-2"},
+            {"inferenceProfileId": "eu.anthropic.claude-haiku-5-5"},
+            {"inferenceProfileId": "eu.anthropic.claude-sonnet-4-5-20250929-v1:0"},
+            {"inferenceProfileId": "us.anthropic.claude-opus-5"}
+        ]});
+        let models = bedrock_models(&listed, Some(&profiles), "eu-central-1");
+        let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "us.anthropic.claude-opus-5",
+                "eu.anthropic.claude-sonnet-5-5",
+                "eu.anthropic.claude-sonnet-5",
+                "eu.anthropic.claude-haiku-5-5",
+                "global.anthropic.claude-fable-5-2",
+                "eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            ]
+        );
+        assert!(models.last().unwrap().legacy);
+        let bedrock = Bedrock { models, ..Bedrock::default() };
+        assert_eq!(bedrock.main_model(), "eu.anthropic.claude-sonnet-5");
+        assert_eq!(bedrock.small_model(), "eu.anthropic.claude-haiku-5-5");
+    }
+
+    #[test]
+    fn bedrocks_refusals_are_told_apart() {
+        // Both as AWS answered for the company's key on 20.12.2026.
+        let payment = "{\"message\":\"Model access is denied due to INVALID_PAYMENT_INSTRUMENT:A valid payment instrument must be provided.. Your AWS Marketplace subscription for this model cannot be completed at this time.\"}";
+        let subscribe = "{\"message\":\"Model access is denied due to IAM user or service role is not authorized to perform the required AWS Marketplace actions\"}";
+        assert_eq!(bedrock_model_verdict(403, payment), ModelCheck::Closed);
+        assert_eq!(bedrock_model_verdict(403, subscribe), ModelCheck::Closed);
+        assert_eq!(bedrock_model_verdict(403, "{\"Message\":\"Invalid API Key format: Base64 decoding failed\"}"), ModelCheck::Rejected);
+        assert_eq!(bedrock_model_verdict(400, "{\"message\":\"The provided model identifier is invalid.\"}"), ModelCheck::Closed);
+        assert_eq!(bedrock_model_verdict(429, ""), ModelCheck::Open);
+        assert_eq!(bedrock_model_verdict(200, "{}"), ModelCheck::Open);
+        assert_eq!(bedrock_model_verdict(503, ""), ModelCheck::Offline);
+    }
+
+    /// `PULT_BEDROCK_KEY=<key> cargo test live_bedrock_key_check -- --ignored --nocapture`: the free list, then one
+    /// request of 16 tokens to the light model (paid when the model is open).
+    #[test]
+    #[ignore]
+    fn live_bedrock_key_check() {
+        let key = std::env::var("PULT_BEDROCK_KEY").expect("PULT_BEDROCK_KEY");
+        let check = check_bedrock_key(&key, BEDROCK_REGION, "", "");
+        println!("key: {:?}, main model: {:?}, light model: {:?}", check.key, check.main, check.small);
+        for model in &check.models {
+            println!("{} — {}{}", model.name, model.id, if model.legacy { " (legacy)" } else { "" });
+        }
     }
 
     #[test]

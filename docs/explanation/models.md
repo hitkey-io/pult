@@ -1,7 +1,7 @@
 ---
 title: Model providers and Fuck Claude
 kind: explanation
-summary: How each project's sessions talk to Claude, GLM, MiniMax or DeepSeek, and how the optional Fuck Claude program replaces Claude Code.
+summary: How each project's sessions talk to Claude, GLM, MiniMax, DeepSeek or Amazon Bedrock, and how the optional Fuck Claude program replaces Claude Code.
 covers:
   - src/models.rs
   - src/fclaude.rs
@@ -10,7 +10,7 @@ covers:
 # Model providers and Fuck Claude
 
 This page answers two questions. First, how a project's sessions reach models other than Claude: GLM (Z.ai),
-MiniMax or DeepSeek. Second, what happens when you let Pult start sessions through Fuck Claude, an experimental
+MiniMax, DeepSeek or Amazon Bedrock. Second, what happens when you let Pult start sessions through Fuck Claude, an experimental
 stand-in for the `claude` program. To connect a provider step by step, see
 [Use another model provider](../how-to/use-another-model-provider.md).
 
@@ -18,7 +18,7 @@ stand-in for the `claude` program. To connect a provider step by step, see
 
 ### One provider per project
 
-Every project, and every subproject, has its own provider: `claude`, `glm`, `minimax` or `deepseek`. A project
+Every project, and every subproject, has its own provider: `claude`, `glm`, `minimax`, `deepseek` or `bedrock`. A project
 without a choice uses Claude. The choice is stored with the project in Pult's `state.json` together with the time it
 was made. It travels to your other computers in the shared project snapshot, and the later choice wins (see
 [Sync](sync.md)).
@@ -32,6 +32,7 @@ a `--settings` value that Pult builds at each start:
 | GLM | `glm-session.json` in Pult's data folder |
 | MiniMax | `minimax-session.json` in Pult's data folder |
 | DeepSeek | `deepseek-session.json` in Pult's data folder |
+| Amazon Bedrock | `bedrock-session.json` in Pult's data folder |
 
 Each provider file holds the shared-checkout setting and an `env` block. The files are written with mode 600,
 because they hold the key. The [documentation mode](documentation-mode.md) adds its hooks on top of this value.
@@ -60,6 +61,34 @@ picked from a fixed list: `glm-5.4`, `glm-5.3-flash`, `glm-5.3`, `glm-5.2`, `glm
 `glm-4.7`, `glm-4.5-air`. Both default to `glm-5.3-flash`. MiniMax and DeepSeek have one model each, so there is
 nothing to choose.
 
+### Amazon Bedrock
+
+Bedrock is Claude through a company's AWS account. Its file turns on Claude Code's own Bedrock mode instead of
+pointing it at another address:
+
+| Variable | Value |
+|----------|-------|
+| `CLAUDE_CODE_USE_BEDROCK` | `1` |
+| `AWS_REGION` | the region chosen in Settings → Models, `eu-central-1` by default |
+| `AWS_BEARER_TOKEN_BEDROCK` | your Bedrock API key |
+| `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL` | the main model |
+| `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL` | the light model |
+
+The main and light models are chosen from the Claude models AWS lists for the key in that region. Pult asks
+`bedrock.<region>.amazonaws.com` for the Anthropic foundation models and the system inference profiles, both free,
+and names each model by the profile it is called through: the region's own (`eu.` in Europe), else `global.`
+(Fable has only that), else the model itself. Models AWS is retiring are marked and listed last. Until AWS has
+answered, a list of the models known on 20.12.2026 is used. The main model defaults to Claude Sonnet 5 and the light
+one to Claude Haiku 5.5.
+
+AWS can list a model the account cannot use: without a Marketplace subscription for it, a request is refused with
+"Model access is denied". So a model is checked when you choose it, with a request of at most 16 tokens. A closed
+model stays chosen, and the row says that sessions with it won't start until the company's AWS administrator
+enables it.
+
+Fuck Claude does not speak to Bedrock. A Bedrock project's sessions start through Claude Code even when Fuck Claude
+is on, and the session panel says so.
+
 ### Keys
 
 Keys, the GLM plan and the GLM models live in `models.json` in Pult's data folder, mode 600. Pult checks a key when
@@ -70,10 +99,12 @@ you save it, in the background:
 | GLM | the list of models at the plan's address is asked for with the key |
 | MiniMax | the list of models is asked for; if it answers, a request of at most 16 tokens is sent |
 | DeepSeek | the account balance is asked for with the key; this costs nothing |
+| Amazon Bedrock | the region's list of models is asked for with the key (free); if it answers, the light and the main model each get a request of at most 16 tokens |
 
 A key that is refused (HTTP 401 or 403) is not kept. For MiniMax and DeepSeek, a key that works but has nothing to
 pay with (MiniMax answers 402, DeepSeek reports `is_available: false`) is not kept either. When the provider does not
-answer, the key is kept and the row says it could not be reached.
+answer, the key is kept and the row says it could not be reached. For Bedrock, a refused key may also be one for
+another region, so the row says to check the region; changing the region checks the key again.
 
 Two keys can be taken over without typing them:
 
@@ -97,8 +128,9 @@ A provider without a key cannot be chosen. Pult opens Settings → Models and sa
 
 On `--resume`, Claude Code goes back to the model of the conversation's last answer. After a project changes
 provider, that model may belong to the other provider. When it does, Pult adds `--model`: for Claude, the `model`
-from `~/.claude/settings.json`, or `opus` if none is set; for the other providers, `opus`, which their settings turn
-into their own model. See [Sessions](sessions.md) for how sessions start and restart.
+from `~/.claude/settings.json`, or `opus` if none is set; for the other providers, Bedrock included, `opus`, which their
+settings turn into their own model. A Bedrock model is told apart by its id (`eu.anthropic.claude-…`,
+`global.anthropic.claude-…`). See [Sessions](sessions.md) for how sessions start and restart.
 
 Changing a key, the GLM plan or a GLM model rewrites the provider files at once. Sessions read them when they start,
 so a running session picks up the change at its next restart.
@@ -122,6 +154,9 @@ choice:
 
 - your login shell sets `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`;
 - `~/.claude/settings.json` pins a full Claude model name, such as one starting with `claude-`.
+
+The Bedrock group warns in every state, connected or not, when your login shell sets `CLAUDE_CODE_USE_BEDROCK` or
+`AWS_BEARER_TOKEN_BEDROCK`: then every project goes through Bedrock, those on Claude too.
 
 ### Fuck Claude
 
@@ -180,6 +215,9 @@ version. Removing deletes Pult's copy and resets its settings. Fuck Claude's own
 
 - Only sessions Pult starts use the project's provider. Claude Code started outside Pult uses its own settings.
 - MiniMax and DeepSeek offer one model each; GLM offers only the models in the list above.
+- Bedrock offers what AWS lists for the key; a listed model may still be closed for the account. Web search does not
+  work through Bedrock.
+- Fuck Claude does not work with Bedrock.
 - A key check that cannot reach the provider keeps the key without proving it works.
 - Fuck Claude is one setting for all sessions of the computer; you cannot choose it per project.
 - Fuck Claude is experimental: some things may work differently from Claude Code or break.

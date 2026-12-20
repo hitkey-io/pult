@@ -39,6 +39,10 @@ your `PATH`. It reads that environment from one login shell and keeps it for an 
 `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, and `CLAUDE_CODE_NO_FLICKER=1` when your Claude Code settings choose the
 full-screen view (`"tui": "fullscreen"`).
 
+When Fuck Claude is on, Pult starts the same command through it instead (see [Model providers](models.md)), except
+for a project on Amazon Bedrock: Fuck Claude does not speak to Bedrock, so those sessions stay on `claude`, and the
+**Process** row of the **Session** card says "Fuck Claude doesn’t work with Bedrock".
+
 If Claude Code is not installed, the terminal's place shows **Claude Code not found** with a link to its installation
 page and **Check again**.
 
