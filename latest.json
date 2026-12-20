@@ -1,11 +1,9 @@
 {
-  "version": "0.12.0",
-  "sha256": "56598fd7b11514a73979752106d01c80b6b40aa29b02206b32f83079012be55b",
-  "size": 17427036,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.12.0/Pult-0.12.0.dmg",
+  "version": "0.12.1",
+  "sha256": "9ba82363cc727616edf5161374375116cde4dd5a43ba8147507cd7c4ddef175a",
+  "size": 16588196,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.12.1/Pult-0.12.1.dmg",
   "notes": [
-    "Bedrock's other models: GLM, Kimi, Qwen, MiniMax, Devstral, Grok, GPT and the rest AWS serves for your key — Pult runs them through a local address that translates between Claude Code and AWS, so they work even while the company's Claude models are closed",
-    "Bedrock's model menu has two sections, Claude and other models; the light model is always of the same kind as the main one",
-    "Sessions on Bedrock's other models run through Fuck Claude too"
+    "The session panel's Models menu lists Bedrock's models by name, such as \"Kimi K3.1 (Bedrock)\", so you pick the model right there; the menu has a search field"
   ]
 }
