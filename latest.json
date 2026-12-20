@@ -1,10 +1,12 @@
 {
-  "version": "0.10.2",
-  "sha256": "c1eccd54cc65ca1d1147059a8ac23e0ccf27c16205b17ed38f1304deb9812b9b",
-  "size": 16490158,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.10.2/Pult-0.10.2.dmg",
+  "version": "0.11.0",
+  "sha256": "58243bf2ed9339940e084f572e535cb0be83f78333f425989ee5cf840ad185cd",
+  "size": 16356569,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.11.0/Pult-0.11.0.dmg",
   "notes": [
-    "Fuck Claude builds and Pult updates now download on a Mac whose security software inspects HTTPS with its own trusted root certificate: macOS checks certificates instead of a list built into Pult",
-    "A certificate macOS doesn't trust is still refused, and the window says so instead of \"the download broke off\"; the cause of a failed download is written to network.log in Pult's data folder"
+    "Amazon Bedrock joins Claude, GLM, MiniMax and DeepSeek: Claude through your company's AWS account — in Settings → Models choose the region and paste a Bedrock API key",
+    "The main and light models are chosen from the Claude models AWS offers for your key; each is checked, and the row says when AWS lists a model your account can't use yet",
+    "A warning when your shell sets CLAUDE_CODE_USE_BEDROCK or AWS_BEARER_TOKEN_BEDROCK, which would send every project to Bedrock",
+    "Bedrock projects run through Claude Code even when Fuck Claude is on, because Fuck Claude doesn't work with Bedrock"
   ]
 }
