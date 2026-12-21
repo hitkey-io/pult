@@ -544,8 +544,11 @@ fn row_menu(
             menu = menu.submenu(t("triage.into_project"), window, cx, move |menu, window, cx| targets_menu(menu, &targets, first, &state, window, cx));
         }
         if let Some(folder) = folder.clone() {
-            menu = menu.item(PopupMenuItem::new(t("triage.show_in_finder")).on_click(move |_, _, _| {
+            menu = menu.item(PopupMenuItem::new(t("triage.show_in_finder")).on_click(move |_, _, _cx| {
+                #[cfg(target_os = "macos")]
                 let _ = std::process::Command::new("/usr/bin/open").arg(&folder).status();
+                #[cfg(not(target_os = "macos"))]
+                _cx.open_with_system(&folder);
             }));
         }
         let delete_state = state.clone();

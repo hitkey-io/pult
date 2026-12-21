@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pult
+Name[ru]=Пульт
+Comment=One window for your Claude Code sessions
+Comment[ru]=Все сессии Claude Code в одном окне
+Exec=pult
+Icon=io.hitkey.pult
+Terminal=false
+Categories=Development;
+StartupWMClass=io.hitkey.pult

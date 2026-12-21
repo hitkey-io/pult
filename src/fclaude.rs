@@ -120,7 +120,7 @@ pub fn wrap(launch: crate::sessions::Launch, program: &Path) -> crate::sessions:
     let crate::sessions::Launch { program: claude, mut args, mut env } = launch;
     // Without a login environment the launch is `zsh -lc 'exec claude "$@"' claude <args>`: the arguments start
     // after the first three.
-    if claude.ends_with("zsh") && args.first().is_some_and(|arg| arg == "-lc") {
+    if claude == Path::new(crate::sessions::SHELL) && args.first().is_some_and(|arg| arg == "-lc") {
         args.drain(..3.min(args.len()));
     } else {
         env.retain(|(name, _)| name != "CLAUDE_BIN");
@@ -299,7 +299,7 @@ mod tests {
         assert_eq!(wrapped.args, ["--resume", "x"]);
         assert!(wrapped.env.contains(&("CLAUDE_BIN".into(), "/opt/tools/claude".into())));
         let shell = Launch {
-            program: PathBuf::from("/bin/zsh"),
+            program: PathBuf::from(crate::sessions::SHELL),
             args: vec!["-lc".into(), "exec …".into(), "claude".into(), "--resume".into(), "x".into()],
             env: Vec::new(),
         };

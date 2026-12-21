@@ -357,7 +357,7 @@ pub fn launch(args: Vec<String>) -> Launch {
         None => {
             let mut all = vec!["-lc".to_string(), EXEC_CLAUDE.to_string(), "claude".to_string()];
             all.extend(args);
-            Launch { program: PathBuf::from("/bin/zsh"), args: all, env: Vec::new() }
+            Launch { program: PathBuf::from(SHELL), args: all, env: Vec::new() }
         }
     };
     if wants_fullscreen(&dirs::home_dir().unwrap_or_default().join(".claude/settings.json")) {
@@ -437,7 +437,35 @@ pub(crate) fn latin_slug(name: &str) -> String {
 /// Running `claude` in `zsh -lc`: the command from the login PATH, or else `~/.local/bin/claude`,
 /// where the Claude Code installer puts it (it adds the path to `.zshrc`, which `-l` doesn't read:
 /// on a clean Mac Pult couldn't find `claude` at all).
+#[cfg(target_os = "macos")]
 const EXEC_CLAUDE: &str = "exec \"${commands[claude]:-$HOME/.local/bin/claude}\" \"$@\"";
+#[cfg(not(target_os = "macos"))]
+const EXEC_CLAUDE: &str = "claude=$(command -v claude) || claude=$HOME/.local/bin/claude; exec \"$claude\" \"$@\"";
+
+/// The shell that runs Pult's own scripts. zsh comes with macOS; on Linux only `sh` is always there.
+pub const SHELL: &str = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
+
+/// The user's login shell as a command that prints where `claude` is and the environment, after the marker.
+#[cfg(target_os = "macos")]
+fn env_command() -> Command {
+    let mut command = Command::new(SHELL);
+    command
+        .arg("-lic")
+        .arg(format!("printf '\\n{ENV_MARKER}\\0%s\\0' \"${{commands[claude]:-$HOME/.local/bin/claude}}\"; env -0"));
+    command
+}
+
+/// The person's own shell (`$SHELL`: bash, zsh, fish…) reads its profile and hands over to `sh`, so the script is the
+/// same whatever the shell's language, and an alias named `claude` isn't taken for the program.
+#[cfg(not(target_os = "macos"))]
+fn env_command() -> Command {
+    let shell = std::env::var_os("SHELL").map(PathBuf::from).filter(|shell| shell.is_file()).unwrap_or_else(|| "/bin/bash".into());
+    let mut command = Command::new(if shell.is_file() { shell } else { PathBuf::from(SHELL) });
+    command.arg("-lic").arg(format!(
+        "exec /bin/sh -c 'claude=$(command -v claude) || claude=$HOME/.local/bin/claude; printf \"\\n{ENV_MARKER}\\0%s\\0\" \"$claude\"; env -0'"
+    ));
+    command
+}
 
 /// The user's login environment and where `claude` is, read from one login shell and kept for an hour.
 #[derive(Clone)]
@@ -461,11 +489,8 @@ fn login_env() -> Option<LoginEnv> {
     // Login *and* interactive, like a new terminal tab: most PATH lines live in `~/.zshrc` (Homebrew, Go,
     // Bun…), and without them the sessions' tools — language servers like `gopls` among them — aren't found.
     // `.zshrc` may print (shell integration escapes), so the answer starts after a marker.
-    let mut command = Command::new("/bin/zsh");
-    command
-        .arg("-lic")
-        .arg(format!("printf '\\n{ENV_MARKER}\\0%s\\0' \"${{commands[claude]:-$HOME/.local/bin/claude}}\"; env -0"))
-        .stdin(Stdio::null());
+    let mut command = env_command();
+    command.stdin(Stdio::null());
     detach_from_terminal(&mut command);
     let output = output_within(&mut command, Duration::from_secs(20)).ok()?;
     let env = parse_login_env(&output.stdout)?;
@@ -509,7 +534,7 @@ fn parse_login_env(stdout: &[u8]) -> Option<LoginEnv> {
 
 /// A shell command with the user's login environment (their PATH: `go`, `npm`, `rustup`…).
 pub fn login_command(script: &str) -> Command {
-    let mut command = Command::new("/bin/zsh");
+    let mut command = Command::new(SHELL);
     match login_env() {
         Some(env) => {
             command.arg("-c").arg(script).envs(env.vars);
@@ -532,7 +557,7 @@ pub fn claude(cwd: &Path, args: &[&str]) -> Command {
         }
         // The login shell didn't answer: as before, through it.
         None => {
-            let mut command = Command::new("/bin/zsh");
+            let mut command = Command::new(SHELL);
             command.arg("-lc").arg(EXEC_CLAUDE).arg("claude").args(args);
             command
         }
@@ -544,6 +569,10 @@ pub fn claude(cwd: &Path, args: &[&str]) -> Command {
     command
 }
 
+#[cfg(not(target_os = "macos"))]
+pub use crate::linux::memory_pressure;
+
+#[cfg(target_os = "macos")]
 /// How hard macOS is pressed for memory: 1 — normal, 2 — warning, 4 — critical (0 — unknown).
 pub fn memory_pressure() -> u32 {
     let mut value: libc::c_int = 0;
@@ -603,7 +632,7 @@ pub fn installed() -> bool {
     if let Some(env) = login_env() {
         return env.claude.is_file();
     }
-    let mut command = Command::new("/bin/zsh");
+    let mut command = Command::new(SHELL);
     command.arg("-lc").arg("command -v claude >/dev/null || test -x \"$HOME/.local/bin/claude\"");
     output_within(&mut command, Duration::from_secs(15)).is_ok_and(|output| output.status.success())
 }
@@ -1020,9 +1049,12 @@ pub fn ago(time: SystemTime) -> String {
         86_400..172_800 => t("sessions.yesterday").into(),
         _ => {
             let format = if crate::i18n::is_ru() { "+%d.%m" } else { "+%b %e" };
+            let seconds = time.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            // BSD's `date` takes the time with -r, GNU's with -d.
+            let (flag, at) = if cfg!(target_os = "macos") { ("-r", seconds.to_string()) } else { ("-d", format!("@{seconds}")) };
             let output = Command::new("/bin/date")
                 .env("LC_TIME", if crate::i18n::is_ru() { "ru_RU.UTF-8" } else { "en_US.UTF-8" })
-                .args(["-r", &time.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0).to_string(), format])
+                .args([flag, at.as_str(), format])
                 .output()
                 .ok();
             output
@@ -1088,7 +1120,7 @@ mod activity_tests {
     /// terminal, killed half-way (as a timeout does), it leaves that terminal's foreground with its owner.
     #[test]
     fn the_login_shell_leaves_the_terminal_alone() {
-        let mut command = Command::new("/bin/zsh");
+        let mut command = Command::new(SHELL);
         command.arg("-lic").arg("sleep 30").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         detach_from_terminal(&mut command);
         let mut child = command.spawn().unwrap();

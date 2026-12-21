@@ -225,7 +225,7 @@ impl SettingsView {
         let (lang_read, lang_write) = (workspace.clone(), workspace.clone());
         let (term_read, term_write) = (workspace.clone(), workspace.clone());
         let (theme_read, theme_write) = (workspace.clone(), workspace);
-        SettingPage::new(t("settings.general")).icon(Icon::new(AssetIcon::SlidersHorizontal)).group(
+        let page = SettingPage::new(t("settings.general")).icon(Icon::new(AssetIcon::SlidersHorizontal)).group(
             // No group titles: in Settings a group title becomes a sub-item in the sidebar,
             // and we don't want those there.
             SettingGroup::new()
@@ -348,10 +348,13 @@ impl SettingsView {
                     .description(t("settings.same_as_0_in_terminal")),
                 ),
         )
-        .group(self.updates(cx))
-        .group(Self::screen_capture())
+        .group(self.updates(cx));
+        #[cfg(target_os = "macos")]
+        let page = page.group(Self::screen_capture());
+        page
     }
 
+    #[cfg(target_os = "macos")]
     /// "Screen recording": whether programs in sessions may record the screen; macOS doesn't list Pult by itself,
     /// so the button opens the page and shows Pult in Finder.
     fn screen_capture() -> SettingGroup {
@@ -2575,6 +2578,7 @@ fn step_text(language: &lsp::Language, step: lsp::Step) -> String {
 fn failure_text(language: &lsp::Language, failure: &lsp::Failure) -> SharedString {
     match failure {
         lsp::Failure::NoTool(tool) => tr!("lsp.no_tool", tool = tool),
+        lsp::Failure::Refused(tool) => tr!("linux.refused", tool = tool),
         lsp::Failure::NoXcode => t("lsp.no_xcode").into(),
         lsp::Failure::Command(line) if line.is_empty() => tr!("lsp.command_failed", server = language.server),
         lsp::Failure::Command(line) => tr!("lsp.command_failed_line", server = language.server, line = line),
@@ -2689,7 +2693,12 @@ fn start_page(requested: Option<usize>) -> SelectIndex {
 
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pages = [self.general(cx), self.models_page(cx), self.languages_page(cx), self.folders(), self.sync_page(cx), self.fclaude_page(cx), memory_page()];
+        let mut pages = vec![self.general(cx), self.models_page(cx), self.languages_page(cx), self.folders(), self.sync_page(cx)];
+        // Fuck Claude is published for macOS only.
+        if cfg!(target_os = "macos") {
+            pages.push(self.fclaude_page(cx));
+        }
+        pages.push(memory_page());
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -2722,9 +2731,13 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))),
         window_min_size: Some(size(px(560.), px(560.))),
+        app_id: Some("io.hitkey.pult".into()),
         ..TitleBar::window_options()
     };
     gpui_kit::open_window(options, cx, |window, cx| {
+        if !cfg!(target_os = "macos") {
+            window.set_window_title(t("common.settings_2"));
+        }
         cx.new(|cx| {
             let mut subscriptions = Vec::new();
             if let Some(entity) = workspace.upgrade() {

@@ -47,6 +47,32 @@ terminal sends other keys to Claude Code is explained in [The terminal](../expla
 | ⌘-click | Opens the link under the pointer |
 | ⌥-drag | Selects with the terminal while the program uses the mouse |
 
+## On Linux
+
+Ctrl with a letter belongs to the program in the terminal, so Pult's shortcuts are different. There is no menu bar.
+
+| Shortcut | Command |
+|---|---|
+| Ctrl+Shift+N | New project… |
+| Ctrl+Shift+O | Add folders… |
+| Ctrl+Alt+O | All sessions… |
+| Ctrl+Shift+K | Search… (projects and commands) |
+| Ctrl+, | Settings… |
+| Ctrl+Alt+P | Pause / continue the current project's session |
+| Ctrl+Shift+B | Show or hide the sidebar |
+| Ctrl+Alt+B | Show or hide **Connected to Claude** |
+| Ctrl+Alt+L | Switch theme (light or dark) |
+| Ctrl+Alt+[ and Ctrl+Alt+] | Back and forward |
+| Ctrl+= or Ctrl++, Ctrl+−, Ctrl+0 | Terminal zoom in, out, default size |
+| Ctrl+Alt+M | Minimize |
+| Ctrl+Shift+W | Close window. Closing the main window quits Pult |
+| F11 | Enter full screen |
+| Ctrl+Shift+Q | Quit Pult. Asks first while sessions are answering |
+| Ctrl+Shift+C, Ctrl+Shift+V | Copy and paste in the terminal |
+| Ctrl+C | Sent to the program in the terminal |
+| Ctrl-click | Opens the link under the pointer |
+| Alt-drag | Selects with the terminal while the program uses the mouse |
+
 ## Pult
 
 | Item | Shortcut |

@@ -5,6 +5,10 @@ All notable changes to Pult are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Pult for Linux (x86-64 and ARM, Wayland and X11): a `.deb` package and a `.tar.gz` archive. Shortcuts there use Ctrl+Shift and Ctrl+Alt, closing the window quits, and a new version opens its download page instead of installing itself.
+
 ## [0.12.2] - 2026-12-20
 
 ### Changed

@@ -92,6 +92,30 @@ not verify…" on first launch.
    - writes `latest.json` with the version, sha256, size, download address and notes, and pushes it to the
      `gh-pages` branch, which GitHub Pages serves as `https://pult.hitkey.io/latest.json`.
 
+### Build and publish the Linux packages
+
+1. Install the build tools: a C and C++ compiler, `clang`, `cmake`, `pkg-config` and the development packages listed in
+   `.github/workflows/linux.yml`.
+2. To run a development copy, use `cargo run`.
+3. To make packages for the computer's own architecture, run:
+
+   ```sh
+   ./scripts/linux.sh
+   ```
+
+   It makes `target/release/pult_<version>_<arch>.deb` and `target/release/pult-<version>-<arch>.tar.gz`. They need the
+   glibc of the build system or newer.
+4. For a release, take both architectures from the **Linux** workflow, which runs on every `v*` tag and builds on
+   Ubuntu 22.04. Download its artifacts into one folder.
+5. After the macOS release exists, run:
+
+   ```sh
+   ./scripts/publish-linux.sh <folder with the packages>
+   ```
+
+   It adds the four packages and their checksums to the GitHub release and points `latest-linux.json` on the `gh-pages`
+   branch to it.
+
 ### Publish a Fuck Claude build
 
 Pult installs the optional Fuck Claude program from the same GitHub Pages site (see

@@ -5,12 +5,20 @@
 //! version number are checked; any mismatch — nothing is installed. The swap happens after Pult quits: a short
 //! script waits for the process to exit, puts the new app in place of the old one and opens it. Claude sessions
 //! run in the background and don't notice the update.
+//!
+//! On Linux Pult only tells about a new version (`latest-linux.json`, written by `scripts/publish-linux.sh`) and opens
+//! its download page: a package belongs to the system's package manager, and Linux has no signature of the developer
+//! team to check before replacing anything.
 
+#[cfg(target_os = "macos")]
+use std::{
+    io::{Read as _, Write as _},
+    path::Path,
+    process::Command,
+};
 use std::{
     fs,
-    io::{Read as _, Write as _},
-    path::{Path, PathBuf},
-    process::Command,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -34,11 +42,13 @@ use gpui_kit::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "macos")]
 use sha2::{Digest as _, Sha256};
 
 use crate::i18n::t;
 use crate::sync;
 
+#[cfg(target_os = "macos")]
 /// Developer team that signs Pult. A different signature means it's not our app.
 const TEAM: &str = "P2J4M43S93";
 const DAY: u64 = 86_400;
@@ -67,6 +77,8 @@ pub enum Origin {
     Settings,
 }
 
+// The steps of an install happen on macOS only.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
     Idle,
@@ -180,7 +192,10 @@ fn no_network() -> String {
 }
 
 /// The description of the newest published version.
+#[cfg(target_os = "macos")]
 const UPDATES: &str = "https://pult.hitkey.io/latest.json";
+#[cfg(not(target_os = "macos"))]
+const UPDATES: &str = "https://pult.hitkey.io/latest-linux.json";
 
 /// The description as published. An installer that isn't fetched over HTTPS is refused.
 fn parse_release(text: &str) -> Option<Release> {
@@ -204,8 +219,10 @@ fn latest() -> Result<Option<Release>, String> {
     Ok(newer(&release.version, env!("CARGO_PKG_VERSION")).then_some(release))
 }
 
+#[cfg(target_os = "macos")]
 const CANCELLED: &str = "\u{0}cancelled";
 
+#[cfg(target_os = "macos")]
 /// Download the installer into the cache, checking the checksum on the fly.
 fn download(release: &Release, received: &AtomicU64, cancel: &AtomicBool) -> Result<PathBuf, String> {
     let dir = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("pult/update");
@@ -253,6 +270,7 @@ fn download(release: &Release, received: &AtomicU64, cancel: &AtomicBool) -> Res
     Ok(file)
 }
 
+#[cfg(target_os = "macos")]
 /// The app Pult runs from (`…/Pult.app`) — if it was started from the installed app
 /// and its folder is writable.
 fn installed_bundle() -> Result<PathBuf, String> {
@@ -266,12 +284,14 @@ fn installed_bundle() -> Result<PathBuf, String> {
     Ok(bundle)
 }
 
+#[cfg(target_os = "macos")]
 fn run(program: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new(program).args(args).output().map_err(|error| error.to_string())?;
     let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     if output.status.success() { Ok(text) } else { Err(text) }
 }
 
+#[cfg(target_os = "macos")]
 /// Extract the app from the installer next to the installed one and verify it. Returns its path.
 fn prepare(dmg: &Path, release: &Release, bundle: &Path) -> Result<PathBuf, String> {
     let mount = dmg.with_extension("mount");
@@ -309,6 +329,7 @@ fn prepare(dmg: &Path, release: &Release, bundle: &Path) -> Result<PathBuf, Stri
     Ok(staged)
 }
 
+#[cfg(target_os = "macos")]
 /// Swap script: waits for Pult to quit, puts the new app in place of the old one, refreshes its icon for the Dock
 /// and Finder and opens it. If the swap fails, the old app is put back.
 const SWAP: &str = r#"
@@ -324,6 +345,7 @@ open "$old"
 killall Dock >/dev/null 2>&1
 "#;
 
+#[cfg(target_os = "macos")]
 fn swap(bundle: &Path, staged: &Path) -> Result<(), String> {
     use std::os::unix::process::CommandExt as _;
     use std::process::Stdio;
@@ -428,6 +450,15 @@ impl Updater {
         .detach();
     }
 
+    /// Linux: the version's page, where its packages are.
+    #[cfg(not(target_os = "macos"))]
+    pub fn install(&mut self, cx: &mut Context<Self>) {
+        if let Some(release) = &self.release {
+            cx.open_url(&release.url);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     pub fn install(&mut self, cx: &mut Context<Self>) {
         let Some(mut release) = self.release.clone() else {
             return;
@@ -676,9 +707,18 @@ pub fn cli(args: &[String]) -> i32 {
     let result = (|| -> Result<String, String> {
         match args.first().map(String::as_str) {
             Some("check") => Ok(match latest()? {
+                #[cfg(not(target_os = "macos"))]
+                Some(release) => tr!("linux.update_from_page", version = release.version, url = release.url),
+                #[cfg(target_os = "macos")]
                 Some(release) => tr!("update.version_version_is_available_size", version = release.version, size = release.size),
                 None => tr!("update.you_have_latest_version_env", env = env!("CARGO_PKG_VERSION")),
             }),
+            #[cfg(not(target_os = "macos"))]
+            Some("install") => match latest()? {
+                Some(release) => Ok(tr!("linux.update_from_page", version = release.version, url = release.url)),
+                None => Ok(tr!("update.you_have_latest_version_env", env = env!("CARGO_PKG_VERSION"))),
+            },
+            #[cfg(target_os = "macos")]
             Some("install") => {
                 let release = latest()?
                     .ok_or_else(|| tr!("update.you_have_latest_version_env", env = env!("CARGO_PKG_VERSION")))?;

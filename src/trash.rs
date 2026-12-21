@@ -6,7 +6,6 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    ffi::{CStr, CString, c_char, c_void},
     fs,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -319,61 +318,72 @@ pub fn delete(paths: &Paths, sessions: &[(String, Vec<PathBuf>)], label: &str, p
     gone
 }
 
-#[link(name = "Foundation", kind = "framework")]
-unsafe extern "C" {}
+#[cfg(not(target_os = "macos"))]
+pub use crate::linux::to_trash;
+#[cfg(target_os = "macos")]
+pub use macos::to_trash;
 
-#[link(name = "objc")]
-unsafe extern "C" {
-    fn objc_getClass(name: *const c_char) -> *mut c_void;
-    fn sel_registerName(name: *const c_char) -> *mut c_void;
-    fn objc_msgSend();
-    fn objc_autoreleasePoolPush() -> *mut c_void;
-    fn objc_autoreleasePoolPop(pool: *mut c_void);
-}
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::ffi::{CStr, CString, c_char, c_void};
+    use std::path::Path;
 
-type Id = *mut c_void;
+    #[link(name = "Foundation", kind = "framework")]
+    unsafe extern "C" {}
 
-fn class(name: &CStr) -> Id {
-    // SAFETY: looks a class up by its name; no state is changed.
-    unsafe { objc_getClass(name.as_ptr()) }
-}
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
 
-fn sel(name: &CStr) -> Id {
-    // SAFETY: registers or finds a selector name; always valid.
-    unsafe { sel_registerName(name.as_ptr()) }
-}
+    type Id = *mut c_void;
 
-/// One item to the Trash with `-[NSFileManager trashItemAtURL:resultingItemURL:error:]`, as Finder does.
-pub fn to_trash(path: &Path) -> Result<(), String> {
-    let text = CString::new(path.to_string_lossy().as_bytes()).map_err(|error| error.to_string())?;
-    // SAFETY: every message goes to an object of the class that answers it, with the argument types of its
-    // declaration; `objc_msgSend` is called through a pointer of exactly that signature. Objects made here are
-    // autoreleased into the pool that is popped at the end.
-    unsafe {
-        let pool = objc_autoreleasePoolPush();
-        let send0: extern "C" fn(Id, Id) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        let send_str: extern "C" fn(Id, Id, *const c_char) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        let send_obj: extern "C" fn(Id, Id, Id) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        let send_trash: extern "C" fn(Id, Id, Id, *mut Id, *mut Id) -> i8 =
-            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        let send_utf8: extern "C" fn(Id, Id) -> *const c_char = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+    fn class(name: &CStr) -> Id {
+        // SAFETY: looks a class up by its name; no state is changed.
+        unsafe { objc_getClass(name.as_ptr()) }
+    }
 
-        let manager = send0(class(c"NSFileManager"), sel(c"defaultManager"));
-        let string = send_str(class(c"NSString"), sel(c"stringWithUTF8String:"), text.as_ptr());
-        let url = send_obj(class(c"NSURL"), sel(c"fileURLWithPath:"), string);
-        let mut error: Id = std::ptr::null_mut();
-        let ok = send_trash(manager, sel(c"trashItemAtURL:resultingItemURL:error:"), url, std::ptr::null_mut(), &mut error) != 0;
-        let result = if ok {
-            Ok(())
-        } else if error.is_null() {
-            Err(String::from("the Trash refused it"))
-        } else {
-            let description = send0(error, sel(c"localizedDescription"));
-            let utf8 = if description.is_null() { std::ptr::null() } else { send_utf8(description, sel(c"UTF8String")) };
-            Err(if utf8.is_null() { String::from("the Trash refused it") } else { CStr::from_ptr(utf8).to_string_lossy().into_owned() })
-        };
-        objc_autoreleasePoolPop(pool);
-        result
+    fn sel(name: &CStr) -> Id {
+        // SAFETY: registers or finds a selector name; always valid.
+        unsafe { sel_registerName(name.as_ptr()) }
+    }
+
+    /// One item to the Trash with `-[NSFileManager trashItemAtURL:resultingItemURL:error:]`, as Finder does.
+    pub fn to_trash(path: &Path) -> Result<(), String> {
+        let text = CString::new(path.to_string_lossy().as_bytes()).map_err(|error| error.to_string())?;
+        // SAFETY: every message goes to an object of the class that answers it, with the argument types of its
+        // declaration; `objc_msgSend` is called through a pointer of exactly that signature. Objects made here are
+        // autoreleased into the pool that is popped at the end.
+        unsafe {
+            let pool = objc_autoreleasePoolPush();
+            let send0: extern "C" fn(Id, Id) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let send_str: extern "C" fn(Id, Id, *const c_char) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let send_obj: extern "C" fn(Id, Id, Id) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let send_trash: extern "C" fn(Id, Id, Id, *mut Id, *mut Id) -> i8 =
+                std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let send_utf8: extern "C" fn(Id, Id) -> *const c_char = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+
+            let manager = send0(class(c"NSFileManager"), sel(c"defaultManager"));
+            let string = send_str(class(c"NSString"), sel(c"stringWithUTF8String:"), text.as_ptr());
+            let url = send_obj(class(c"NSURL"), sel(c"fileURLWithPath:"), string);
+            let mut error: Id = std::ptr::null_mut();
+            let ok = send_trash(manager, sel(c"trashItemAtURL:resultingItemURL:error:"), url, std::ptr::null_mut(), &mut error) != 0;
+            let result = if ok {
+                Ok(())
+            } else if error.is_null() {
+                Err(String::from("the Trash refused it"))
+            } else {
+                let description = send0(error, sel(c"localizedDescription"));
+                let utf8 = if description.is_null() { std::ptr::null() } else { send_utf8(description, sel(c"UTF8String")) };
+                Err(if utf8.is_null() { String::from("the Trash refused it") } else { CStr::from_ptr(utf8).to_string_lossy().into_owned() })
+            };
+            objc_autoreleasePoolPop(pool);
+            result
+        }
     }
 }
 

@@ -1,0 +1,36 @@
+# Tests and Linux packages for both architectures. The packages are kept as artifacts of the run;
+# scripts/publish-linux.sh puts them into a release.
+name: Linux
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest system the packages run on: its glibc is what the binary asks for.
+        runner: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential clang cmake pkg-config fonts-dejavu-core \
+            libfontconfig-dev libfreetype-dev libssl-dev libwayland-dev libxcb1-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: cargo test --locked
+      - run: sh scripts/linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pult-${{ matrix.runner }}
+          path: |
+            target/release/*.deb
+            target/release/*.tar.gz
+          if-no-files-found: error

@@ -19,8 +19,15 @@
 
 use std::collections::{HashMap, HashSet};
 
+#[cfg(not(target_os = "macos"))]
+use crate::linux::children;
+#[cfg(not(target_os = "macos"))]
+pub use crate::linux::{footprint, free_share, set_background};
+
+#[cfg(target_os = "macos")]
 /// darwin's per-process priority class for `setpriority` and its background value.
 const PRIO_DARWIN_PROCESS: libc::c_int = 4;
+#[cfg(target_os = "macos")]
 const PRIO_DARWIN_BG: libc::c_int = 0x1000;
 
 pub const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -41,6 +48,7 @@ pub fn tree(root: u32) -> Vec<u32> {
     out
 }
 
+#[cfg(target_os = "macos")]
 fn children(pid: u32) -> Vec<u32> {
     let mut buffer = vec![0 as libc::pid_t; 256];
     loop {
@@ -60,6 +68,7 @@ fn children(pid: u32) -> Vec<u32> {
     }
 }
 
+#[cfg(target_os = "macos")]
 /// Memory a process takes, as Activity Monitor counts it (bytes); 0 when it can't be read.
 pub fn footprint(pid: u32) -> u64 {
     // SAFETY: zeroed is a valid value for this plain struct.
@@ -76,6 +85,7 @@ pub fn tree_footprint(pids: &[u32]) -> u64 {
     pids.iter().map(|pid| footprint(*pid)).sum()
 }
 
+#[cfg(target_os = "macos")]
 /// Send a process to the background or bring it back. False when it couldn't be done (gone, not ours).
 pub fn set_background(pid: u32, background: bool) -> bool {
     let prio = if background { PRIO_DARWIN_BG } else { 0 };
@@ -83,6 +93,7 @@ pub fn set_background(pid: u32, background: bool) -> bool {
     unsafe { libc::setpriority(PRIO_DARWIN_PROCESS, pid as libc::id_t, prio) == 0 }
 }
 
+#[cfg(target_os = "macos")]
 /// Free memory as a share of all memory (0.0–1.0), as `memory_pressure` prints it; None when unknown.
 pub fn free_share() -> Option<f64> {
     let total = sysctl_u64(c"hw.memsize")? as f64;
@@ -90,6 +101,7 @@ pub fn free_share() -> Option<f64> {
     (total > 0.0).then_some(level as f64 / 100.0)
 }
 
+#[cfg(target_os = "macos")]
 fn sysctl_u64(name: &std::ffi::CStr) -> Option<u64> {
     let mut value: u64 = 0;
     let mut size = std::mem::size_of::<u64>();
@@ -153,7 +165,8 @@ pub fn free_threshold() -> f64 {
 // ───────────────────────────── disk ─────────────────────────────
 
 /// Under this much free disk space (bytes) the cache folders are emptied.
-pub const DISK_LOW: u64 = 15 * 1024 * 1024 * 1024;
+/// Less on Linux: its system disks are often small, and macOS itself needs more room for updates and swap.
+pub const DISK_LOW: u64 = if cfg!(target_os = "macos") { 15 } else { 5 } * 1024 * 1024 * 1024;
 
 /// Build and package caches in the home folder: rebuilt by their tools on demand, safe to empty.
 const CACHE_DIRS: &[&str] = &[
@@ -162,6 +175,8 @@ const CACHE_DIRS: &[&str] = &[
     "Library/Developer/Xcode/DerivedData",
     ".npm/_cacache",
     "Library/Caches/pip",
+    ".cache/go-build",
+    ".cache/pip",
     ".cache/uv",
 ];
 
@@ -173,7 +188,7 @@ pub fn disk_free(path: &std::path::Path) -> Option<u64> {
     if unsafe { libc::statfs(c.as_ptr(), &mut stat) } != 0 {
         return None;
     }
-    Some(stat.f_bavail * stat.f_bsize as u64)
+    Some(stat.f_bavail as u64 * stat.f_bsize as u64)
 }
 
 /// Empty the cache folders inside `home` (the folders themselves stay). Returns the bytes freed on the disk.

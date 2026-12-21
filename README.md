@@ -1,6 +1,6 @@
 # Pult
 
-A macOS desktop app for people who keep several projects going in Claude Code at once: one window, one session per project, all of them running side by side.
+A macOS and Linux desktop app for people who keep several projects going in Claude Code at once: one window, one session per project, all of them running side by side.
 
 Each project in the sidebar has its own pinned Claude Code session in its own terminal. Pult keeps the sessions
 running, remembers them across restarts, can split a project into parallel subprojects that know about each other,
@@ -12,7 +12,11 @@ Download the latest `Pult-<version>.dmg` from
 [GitHub Releases](https://github.com/hitkey-io/pult/releases), open it and drag Pult into Applications.
 Pult updates itself after that.
 
-Pult needs macOS and [Claude Code](https://code.claude.com) installed for your user.
+On Linux, download the package for your processor from the same page: `pult_<version>_<arch>.deb` for Debian and Ubuntu
+(`sudo apt install ./pult_<version>_<arch>.deb`), or `pult-<version>-<arch>.tar.gz` for other distributions. What is
+different there is in [Pult on Linux](docs/explanation/linux.md).
+
+Pult needs [Claude Code](https://code.claude.com) installed for your user.
 
 ## Quick start
 
@@ -24,7 +28,8 @@ Pult needs macOS and [Claude Code](https://code.claude.com) installed for your u
 To build from source:
 
 ```sh
-./scripts/bundle.sh && open target/debug/Pult.app
+./scripts/bundle.sh && open target/debug/Pult.app   # macOS
+cargo run                                           # Linux
 ```
 
 ## Documentation

@@ -74,6 +74,7 @@ pub fn locale() -> &'static str {
 /// The text of a key from `locales/app.yml` in the current language. A missing key shows itself, so it is
 /// noticed instead of failing silently.
 pub fn t(key: &'static str) -> &'static str {
+    let key = here(key);
     match crate::_rust_i18n_try_translate(locale(), key) {
         Some(Cow::Borrowed(text)) => text,
         // The built-in backend lends static text; anything else is kept once per key.
@@ -81,6 +82,32 @@ pub fn t(key: &'static str) -> &'static str {
         None => key,
     }
 }
+
+/// The key of a text that names something only macOS has (Finder, ⌘, Keychain Access…): on Linux another text.
+pub fn here(key: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        return key;
+    }
+    LINUX.iter().find(|(mac, _)| *mac == key).map_or(key, |(_, linux)| linux)
+}
+
+const LINUX: &[(&str, &str)] = &[
+    ("common.show_in_finder", "linux.show_in_files"),
+    ("triage.show_in_finder", "linux.show_in_files"),
+    ("settings.system_russian_if_macos_is", "linux.system_language"),
+    ("settings.same_as_0_in_terminal", "linux.font_size_keys"),
+    ("update.certificate_not_trusted", "linux.certificate_not_trusted"),
+    ("fclaude.fail_certificate", "linux.fail_certificate"),
+    ("update.update", "linux.open_download_page"),
+    ("update.pult_will_close_and_reopen", "linux.install_by_hand"),
+    ("workspace.each_project_keeps_one_pinned", "linux.each_project_keeps_one_pinned"),
+    ("memory.threshold_hint", "linux.threshold_hint"),
+    ("lsp.intro", "linux.lsp_intro"),
+    ("lsp.no_xcode", "linux.no_server"),
+    ("lsp.stays_xcode", "linux.server_stays"),
+    ("lsp.remove_body_xcode", "linux.remove_body_server"),
+    ("triage.failed_not_ours", "linux.failed_not_ours"),
+];
 
 fn owned(key: &'static str, text: String) -> &'static str {
     static KEPT: OnceLock<Mutex<HashMap<(&'static str, &'static str), &'static str>>> = OnceLock::new();
@@ -131,7 +158,7 @@ pub fn decimal(text: &str) -> String {
 #[macro_export]
 macro_rules! tr {
     ($key:literal $(, $($rest:tt)*)?) => {
-        rust_i18n::t!($key, locale = $crate::i18n::locale() $(, $($rest)*)?).into_owned()
+        rust_i18n::t!($crate::i18n::here($key), locale = $crate::i18n::locale() $(, $($rest)*)?).into_owned()
     };
 }
 
@@ -234,6 +261,16 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "keys the code asks for that are not in locales/app.yml: {missing:?}");
+    }
+
+    /// Every text replaced on Linux, and its replacement, is in `locales/app.yml`.
+    #[test]
+    fn linux_texts_exist() {
+        for (mac, linux) in LINUX {
+            for key in [mac, linux] {
+                assert!(crate::_rust_i18n_try_translate("en", key).is_some(), "{key}");
+            }
+        }
     }
 
     /// Every `.rs` file under `folder`, at any depth.

@@ -1139,6 +1139,12 @@ fn post_open(api: &str, path: &str, body: &Value) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|error| tr!("sync.couldn_t_read_server_s", error = error))
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn computer_name() -> String {
+    crate::linux::computer_name().unwrap_or_else(|| "Linux".into())
+}
+
+#[cfg(target_os = "macos")]
 /// This computer's name, as in System Settings.
 pub fn computer_name() -> String {
     std::process::Command::new("/usr/sbin/scutil")
@@ -1161,7 +1167,7 @@ pub struct Pairing {
 
 /// Ask the server to send a connection code to its owner.
 pub fn pair_start(api: &str, name: &str) -> Result<Pairing, String> {
-    let reply = post_open(api, "/pair/start", &json!({"name": name, "platform": "macos"}))?;
+    let reply = post_open(api, "/pair/start", &json!({"name": name, "platform": std::env::consts::OS}))?;
     let field = |key: &str| reply.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let digits = reply.get("digits").and_then(Value::as_u64).unwrap_or(6) as usize;
     Ok(Pairing { id: field("pairing"), via: field("via"), digits })
@@ -1239,6 +1245,17 @@ fn hook_command(exe: &Path) -> String {
     format!("'{}'{HOOK_MARK}", exe.display())
 }
 
+/// Program the hooks call: the running one. A package replaced while Pult runs shows up as "… (deleted)".
+#[cfg(not(target_os = "macos"))]
+pub fn hook_exe() -> PathBuf {
+    let current = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/usr/bin/pult"));
+    match current.to_str().and_then(|path| path.strip_suffix(" (deleted)")) {
+        Some(path) => PathBuf::from(path),
+        None => current,
+    }
+}
+
+#[cfg(target_os = "macos")]
 /// Program the hooks call: the installed Pult, or this build during development.
 pub fn hook_exe() -> PathBuf {
     let installed = PathBuf::from("/Applications/Pult.app/Contents/MacOS/pult");

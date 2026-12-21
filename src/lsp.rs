@@ -173,6 +173,9 @@ pub const STEPS: [Step; 4] = [Step::Server, Step::Link, Step::Plugin, Step::Rule
 pub enum Failure {
     /// The language's own tool is missing: `go`, `npm`, `rustup`.
     NoTool(&'static str),
+    /// Linux: the person closed the system's password window, or may not install packages.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Refused(&'static str),
     /// Xcode's Command Line Tools are missing; their installer has been opened.
     NoXcode,
     /// The command ran and failed: its last line of output.
@@ -228,6 +231,40 @@ fn has_tool(tool: &str) -> bool {
     run(&format!("command -v {tool}")).is_ok_and(|path| !path.is_empty())
 }
 
+/// `tool` is there. On Linux a missing one is installed with the system's packages; the system asks for the password.
+fn need_tool(tool: &'static str) -> Result<(), Failure> {
+    if has_tool(tool) {
+        return Ok(());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use crate::linux::Package;
+        // One at a time: package managers lock their database, and two languages may need the same tool.
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|error| error.into_inner());
+        if has_tool(tool) {
+            return Ok(());
+        }
+        match crate::linux::install_package(tool) {
+            Package::Installed if has_tool(tool) => return Ok(()),
+            Package::Refused => return Err(Failure::Refused(tool)),
+            Package::Failed(line) => return Err(Failure::Command(line)),
+            Package::Installed | Package::Unknown => {}
+        }
+    }
+    Err(Failure::NoTool(tool))
+}
+
+/// Linux: npm from a distribution's package puts global programs into a system folder a person can't write to. They
+/// go to `~/.local` then, whose `bin` is where Pult's links are too.
+fn npm_prefix_option() -> &'static str {
+    #[cfg(not(target_os = "macos"))]
+    if run("npm prefix -g").is_ok_and(|prefix| !crate::linux::writable(&Path::new(prefix.trim()).join("lib"))) {
+        return "--prefix \"$HOME/.local\" ";
+    }
+    ""
+}
+
 fn executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
@@ -243,7 +280,10 @@ fn installed_at(language: &Language) -> Option<PathBuf> {
             run(&format!("rustup which {component}")).ok()?;
             home().join(".cargo/bin")
         }
+        Source::Npm(_) if !npm_prefix_option().is_empty() => bin_dir(),
         Source::Npm(_) => PathBuf::from(run("npm prefix -g").ok()?.trim()).join("bin"),
+        // On Linux these come from the distribution's packages: found on the PATH or not at all.
+        Source::Xcode if !cfg!(target_os = "macos") => return None,
         Source::Xcode => return run(&format!("xcrun --find {}", language.server)).ok().map(PathBuf::from).filter(|path| executable(path)),
     };
     Some(dir.join(language.server)).filter(|path| executable(path))
@@ -253,7 +293,7 @@ fn installed_at(language: &Language) -> Option<PathBuf> {
 /// somewhere (without the Command Line Tools it opens their installer instead).
 fn on_path(language: &Language) -> Option<PathBuf> {
     let path = PathBuf::from(run(&format!("command -v {}", language.server)).ok()?);
-    if language.source == Source::Xcode && path.starts_with("/usr/bin") {
+    if cfg!(target_os = "macos") && language.source == Source::Xcode && path.starts_with("/usr/bin") {
         return installed_at(language).map(|_| path);
     }
     // The first `rust-analyzer` on the PATH may be rustup's proxy without the component: it has to start.
@@ -345,27 +385,28 @@ fn install_server(language: &Language) -> Result<(), Failure> {
     }
     match language.source {
         Source::Go(package) => {
-            if !has_tool("go") {
-                return Err(Failure::NoTool("go"));
-            }
+            need_tool("go")?;
             run(&format!("go install {package}"))?;
         }
         Source::Rustup(component) => {
-            if !has_tool("rustup") {
-                return Err(Failure::NoTool("rustup"));
+            need_tool("rustup")?;
+            // rustup from a distribution's package comes without a toolchain.
+            if cfg!(not(target_os = "macos")) && run("rustup show active-toolchain").is_err() {
+                run("rustup toolchain install stable --profile minimal && rustup default stable")?;
             }
             run(&format!("rustup component add {component}"))?;
         }
         Source::Npm(packages) => {
-            if !has_tool("npm") {
-                return Err(Failure::NoTool("npm"));
-            }
-            run(&format!("npm install -g {}", packages.join(" ")))?;
+            need_tool("npm")?;
+            run(&format!("npm install -g {}{}", npm_prefix_option(), packages.join(" ")))?;
         }
         Source::Xcode => {
             // Opens Apple's installer of the Command Line Tools; the user finishes it and presses "Retry".
-            let _ = run("xcode-select --install");
-            return Err(Failure::NoXcode);
+            if cfg!(target_os = "macos") {
+                let _ = run("xcode-select --install");
+                return Err(Failure::NoXcode);
+            }
+            need_tool(language.server).map_err(|failure| if matches!(failure, Failure::NoTool(_)) { Failure::NoXcode } else { failure })?;
         }
     }
     if installed_at(language).is_some() || on_path(language).is_some() { Ok(()) } else { Err(Failure::NotFound) }
@@ -464,7 +505,7 @@ fn uninstall_server(language: &Language) -> Result<(), Failure> {
             std::fs::remove_file(&path).map_err(|error| Failure::Io(error.to_string()))
         }
         Source::Rustup(component) => run(&format!("rustup component remove {component}")).map(|_| ()),
-        Source::Npm(packages) => run(&format!("npm uninstall -g {}", packages.join(" "))).map(|_| ()),
+        Source::Npm(packages) => run(&format!("npm uninstall -g {}{}", npm_prefix_option(), packages.join(" "))).map(|_| ()),
         Source::Xcode => Ok(()),
     }
 }
@@ -483,13 +524,15 @@ pub fn remove(language: &Language) -> Result<Option<Stays>, Failure> {
     if rule.exists() {
         std::fs::remove_file(&rule).map_err(|error| Failure::Io(error.to_string()))?;
     }
+    // Asked before the link goes: npm's own link may be the same file.
+    let ours = !matches!(language.source, Source::Xcode) && installed_at(language).is_some();
     let link = bin_dir().join(language.server);
     if std::fs::read_link(&link).is_ok() {
         std::fs::remove_file(&link).map_err(|error| Failure::Io(error.to_string()))?;
     }
     // The server goes away from where the language's installer puts it. A copy that sessions use from elsewhere
     // (Homebrew's, another Node) is not Pult's and stays — the window said so before the user agreed.
-    if !matches!(language.source, Source::Xcode) && installed_at(language).is_some() {
+    if ours {
         uninstall_server(language)?;
     }
     Ok(status.stays)

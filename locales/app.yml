@@ -3125,3 +3125,52 @@ memory:
   cleaned:
     en: "The disk was nearly full: emptied caches, %{size} freed."
     ru: "Диск почти кончился: почистил кэши, освобождено %{size}."
+linux:
+  show_in_files:
+    en: "Show in Files"
+    ru: "Показать в файловом менеджере"
+  system_language:
+    en: "System: Russian if the system is in Russian, English otherwise"
+    ru: "Как в системе: русский, если система на русском, иначе английский"
+  font_size_keys:
+    en: "Same as Ctrl++ / Ctrl+− / Ctrl+0 in the terminal"
+    ru: "То же, что Ctrl++ / Ctrl+− / Ctrl+0 в терминале"
+  certificate_not_trusted:
+    en: "The system didn’t trust the certificate of %{host}. Security software that inspects HTTPS may need its root certificate added to the system’s trusted ones."
+    ru: "Система не доверяет сертификату %{host}. Если HTTPS проверяет защита или антивирус, её корневой сертификат нужно добавить в доверенные."
+  fail_certificate:
+    en: "The system didn’t trust the download server’s certificate. Security software that inspects HTTPS may need its root certificate added to the system’s trusted ones. Nothing was installed."
+    ru: "Система не доверяет сертификату сервера загрузки. Если HTTPS проверяет защита или антивирус, её корневой сертификат нужно добавить в доверенные. Ничего не установлено."
+  open_download_page:
+    en: "Open download page"
+    ru: "Открыть страницу загрузки"
+  install_by_hand:
+    en: "Download the package from the page and install it, then restart Pult."
+    ru: "Скачайте пакет со страницы и установите его, затем перезапустите Пульт."
+  each_project_keeps_one_pinned:
+    en: "Each project keeps one pinned session. It reopens on its own after Pult or your computer restarts."
+    ru: "За проектом закрепляется одна сессия. После перезапуска пульта или компьютера она откроется сама."
+  threshold_hint:
+    en: "Memory still available to programs, lasting 30 seconds; or a critical shortage."
+    ru: "Память, ещё доступная программам, 30 секунд подряд; или критическая нехватка."
+  update_from_page:
+    en: "Version %{version} is available: %{url}"
+    ru: "Доступна версия %{version}: %{url}"
+  no_server:
+    en: "The server isn’t installed. Install it with your system’s package manager, then press “Retry”."
+    ru: "Сервер не установлен. Поставьте его пакетным менеджером системы и нажмите «Повторить»."
+  server_stays:
+    en: "it belongs to the system"
+    ru: "относится к системе"
+  remove_body_server:
+    en: "The Claude Code plugin and the rule will be removed. %{server} was installed with the system’s packages and stays."
+    ru: "Плагин Claude Code и правило будут удалены. %{server} установлен пакетами системы и останется."
+  failed_not_ours:
+    en: "It was started by another user of this computer, and Pult may not close it. Close it there yourself."
+    ru: "Она запущена от другого пользователя компьютера, у Пульта нет прав её закрыть. Закройте её там сами."
+  refused:
+    en: "%{tool} wasn’t installed: it needs the administrator’s password. Press “Retry” and enter it."
+    ru: "%{tool} не установлен: нужен пароль администратора. Нажмите «Повторить» и введите его."
+  lsp_intro:
+    en: "Claude Code understands code through a language server: definitions, references, errors. “Install” puts everything in place at once — the server, Claude Code’s plugin and a rule that makes sessions use it for that language. If the language’s own tools are missing, they are installed with the system’s packages, and the system asks for your password. “Remove…” takes away everything except those packages."
+    ru: "Claude Code понимает код через языковой сервер: определения, ссылки, ошибки. «Установить» ставит всё сразу — сервер, плагин Claude Code и правило, которое велит сессиям пользоваться им для этого языка. Если нет инструментов самого языка, они ставятся пакетами системы, и система спросит пароль. «Удалить…» убирает всё, кроме этих пакетов."

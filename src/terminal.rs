@@ -49,7 +49,23 @@ use gpui_kit::{
 /// in any window theme. A cell is measured the way iTerm2 does: glyph width and line height
 /// of the font (Monaco 22 → 13.2 × 30). Zoom — ⌘+ / ⌘− / ⌘0 and pinch.
 pub(crate) mod profile {
-    pub const FONT: &str = "Monaco";
+    #[cfg(target_os = "macos")]
+    pub fn font_name(_: &gpui_kit::App) -> &'static str {
+        "Monaco"
+    }
+
+    /// The first installed one: all are as wide as the cell (0.6 of the size). The package brings DejaVu; the archive
+    /// takes what the system has, and a proportional font would tear the grid apart.
+    #[cfg(not(target_os = "macos"))]
+    pub fn font_name(cx: &gpui_kit::App) -> &'static str {
+        const FONTS: [&str; 5] = ["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", "Noto Mono", "FreeMono"];
+        static FOUND: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+        FOUND.get_or_init(|| {
+            let installed = cx.text_system().all_font_names();
+            FONTS.into_iter().find(|font| installed.iter().any(|name| name == font)).unwrap_or(FONTS[0])
+        })
+    }
+
     pub const FONT_SIZE: f32 = 22.;
     /// Zoom limits, as with iTerm2's ⌘+ / ⌘−.
     pub const MIN_FONT_SIZE: f32 = 9.;
@@ -786,7 +802,7 @@ impl Terminal {
             return;
         };
 
-        if modifiers.platform {
+        if terminal_command(modifiers) {
             match keystroke.key.as_str() {
                 "c" => {
                     let text = self
@@ -907,7 +923,7 @@ impl Terminal {
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus(window, cx);
         // ⌘+click on a link opens it in the browser, as in iTerm2. Such a click is not passed to the program.
-        if event.modifiers.platform {
+        if link_modifier(event.modifiers) {
             self.update_hovered_link(event.position, true, cx);
             if let Some(link) = self.hovered_link.clone() {
                 cx.open_url(&link.url);
@@ -965,12 +981,12 @@ impl Terminal {
 
     fn on_modifiers_changed(&mut self, event: &ModifiersChangedEvent, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(position) = self.last_mouse {
-            self.update_hovered_link(position, event.modifiers.platform, cx);
+            self.update_hovered_link(position, link_modifier(event.modifiers), cx);
         }
     }
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.update_hovered_link(event.position, event.modifiers.platform, cx);
+        self.update_hovered_link(event.position, link_modifier(event.modifiers), cx);
         if let Some(last) = self.reporting {
             if event.pressed_button != Some(MouseButton::Left) {
                 return;
@@ -1133,6 +1149,16 @@ fn shell_escape(path: &str) -> String {
         out.push(char);
     }
     out
+}
+
+/// The terminal's own copy and paste: ⌘ on macOS, Ctrl+Shift on Linux (Ctrl alone belongs to the program).
+fn terminal_command(modifiers: gpui_kit::Modifiers) -> bool {
+    if cfg!(target_os = "macos") { modifiers.platform } else { modifiers.platform || (modifiers.control && modifiers.shift && !modifiers.alt) }
+}
+
+/// What opens the link under the pointer: ⌘ on macOS, Ctrl on Linux.
+fn link_modifier(modifiers: gpui_kit::Modifiers) -> bool {
+    if cfg!(target_os = "macos") { modifiers.platform } else { modifiers.control }
 }
 
 /// Byte sequence for a key, as iTerm2 sends it (xterm).
@@ -1385,7 +1411,7 @@ impl Render for Terminal {
         let focused = self.focus_handle.is_focused(window);
         let (cell_width, line_height) = self.cell();
         let font_size = self.font_size;
-        let base_font = font(profile::FONT);
+        let base_font = font(profile::font_name(cx));
 
         // Screen lines: text + style runs, and the cursor for the unfocused outline.
         let mut rows: Vec<(String, Vec<TextRun>)> = Vec::new();
@@ -1512,6 +1538,7 @@ impl Render for Terminal {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(|this, _: &crate::actions::TerminalTab, _, cx| this.send_key(b"\t", cx)))
+            .on_action(cx.listener(|this, _: &crate::actions::TerminalInterrupt, _, cx| this.send_key(b"\x03", cx)))
             .on_action(cx.listener(|this, _: &crate::actions::TerminalCopy, _, cx| {
                 this.copy_selection(cx);
             }))
@@ -1543,7 +1570,7 @@ impl Render for Terminal {
             .py(px(profile::TOP_BOTTOM_MARGIN))
             .bg(Hsla::from(rgb(profile::palette().background)))
             .text_color(Hsla::from(rgb(profile::palette().foreground)))
-            .font_family(profile::FONT)
+            .font_family(profile::font_name(cx))
             .text_size(px(font_size))
             .line_height(px(line_height))
             .child(

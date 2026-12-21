@@ -27,6 +27,7 @@
 - [Network connections and certificates](explanation/network-connections.md) — How Pult makes HTTPS requests, why macOS checks the certificates, and what happens when a certificate is not trusted.
 - [Parallel sessions and the ideas file](explanation/parallel-sessions.md) — How the sessions of one split project learn about each other through Pult's journal, and how every session learns about the project's ideas file.
 - [Projects and folders](explanation/projects-and-folders.md) — What a project is in Pult, the main folder, subprojects, names in Pult, and how a folder moves together with everything Claude Code remembers about it.
+- [Pult on Linux](explanation/linux.md) — What Pult does differently on Linux — packages, windows, processes and memory, the Trash and updates.
 - [Sessions](explanation/sessions.md) — How Pult runs each project's Claude Code session in its own terminal, how it knows what the session is doing, and what pause, continue, restart and quitting do.
 - [Sync between computers](explanation/sync.md) — How sessions, their code, projects and "where a session runs" travel between your computers through a sync server.
 - [The terminal](explanation/terminal.md) — How the built-in terminal runs each project's session, how it handles the keyboard, the mouse, links and the clipboard, and what it looks like.

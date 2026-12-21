@@ -3930,7 +3930,7 @@ impl Workspace {
                                             .text_color(cx.theme().muted_foreground)
                                             .child(t("common.search")),
                                     )
-                                    .child(Kbd::new(Keystroke::parse("cmd-k").unwrap())),
+                                    .child(Kbd::new(Keystroke::parse(crate::key("cmd-k")).unwrap())),
                             ),
                     )
                     .child(
@@ -4263,11 +4263,12 @@ impl Workspace {
         };
         let new_project = SidebarMenuItem::new(t("common.new_project"))
             .icon(IconName::Plus)
-            .suffix(shortcut("cmd-n"))
+            // "Ctrl+Shift+N" is too wide for the sidebar: the label would be cut.
+            .when(cfg!(target_os = "macos"), |item| item.suffix(shortcut("cmd-n")))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(NewProject), cx));
         let add_folders = SidebarMenuItem::new(t("common.add_folders"))
             .icon(Icon::new(AssetIcon::FolderPlus))
-            .suffix(shortcut("cmd-o"))
+            .when(cfg!(target_os = "macos"), |item| item.suffix(shortcut("cmd-o")))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(AddFolders), cx));
         // "Sort sessions" — only while some session belongs to no project; the count is its badge.
         let waiting = self.waiting_sessions();

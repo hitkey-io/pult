@@ -16,9 +16,12 @@ mod exit;
 mod fclaude;
 mod http;
 mod journal;
+#[cfg(not(target_os = "macos"))]
+mod linux;
 mod lsp;
 mod memory;
 mod migrate;
+#[cfg(target_os = "macos")]
 mod privacy;
 mod models;
 mod presence;
@@ -66,6 +69,7 @@ mod actions {
             TerminalTab,
             TerminalBackTab,
             TerminalCopy,
+            TerminalInterrupt,
             ToggleSidebar,
             ToggleInfo,
             ToggleTheme,
@@ -148,6 +152,8 @@ fn open_main(cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(main_bounds(cx)),
         window_min_size: Some(size(px(720.), px(480.))),
+        // On Linux the desktop finds the icon and the name by it (`assets/linux/io.hitkey.pult.desktop`).
+        app_id: Some("io.hitkey.pult".into()),
         ..TitleBar::window_options()
     };
     let (handle, workspace) = gpui_kit::open_window(options, cx, |window, cx| {
@@ -158,7 +164,16 @@ fn open_main(cx: &mut App) {
     // and ⌘W hide Pult instead (the Dock icon brings it back); quitting goes through ⌘Q and its question.
     let guard = workspace.downgrade();
     let _ = handle.update(cx, move |_, window, cx| {
+        // The name in the desktop's window lists; on macOS the title bar would draw it.
+        if !cfg!(target_os = "macos") {
+            window.set_window_title(t("common.pult"));
+        }
         window.on_window_should_close(cx, move |_, cx| {
+            // Linux has no Dock to bring a hidden app back from: closing the window quits, with the same question.
+            if !cfg!(target_os = "macos") {
+                request_quit(cx);
+                return false;
+            }
             let running = guard.upgrade().is_some_and(|workspace| workspace.read(cx).has_sessions());
             if running {
                 cx.hide();
@@ -167,6 +182,11 @@ fn open_main(cx: &mut App) {
         });
     });
     cx.set_global(MainWorkspace(workspace.downgrade(), handle));
+}
+
+/// Quit: at once, or after a question while turns are going on.
+fn request_quit(cx: &mut App) {
+    exit::request(exit::Exit::Quit, Box::new(|cx| cx.quit()), None, cx);
 }
 
 /// The main window's workspace and the window itself, while it is open.
@@ -226,6 +246,7 @@ fn raise_open_file_limit() {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn choose_frame_source() {
     let forced = dirs::data_dir()
         .and_then(|dir| std::fs::read_to_string(dir.join("pult").join("frame-source")).ok())
@@ -243,6 +264,7 @@ fn choose_frame_source() {
     }
 }
 
+#[cfg(target_os = "macos")]
 /// macOS reports that it runs under a hypervisor (`kern.hv_vmm_present` = 1).
 fn in_virtual_machine() -> bool {
     let mut value: libc::c_int = 0;
@@ -286,6 +308,7 @@ fn main() {
     }
     forget_parent_claude();
     raise_open_file_limit();
+    #[cfg(target_os = "macos")]
     choose_frame_source();
     // Claude Code deletes transcripts older than 30 days on its own — Pult turns that off (`sync::KEEP_DAYS`).
     let _ = sync::keep_transcripts(&sync::Paths::real());
@@ -308,7 +331,7 @@ fn main() {
             Theme::change(ThemeMode::Light, None, cx);
 
             // Quitting stops the sessions (they run in Pult's terminals): with turns going on, it asks first.
-            cx.on_action(|_: &Quit, cx| exit::request(exit::Exit::Quit, Box::new(|cx| cx.quit()), None, cx));
+            cx.on_action(|_: &Quit, cx| request_quit(cx));
             cx.on_action(|_: &HideApp, cx| cx.hide());
             cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
             cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -316,6 +339,14 @@ fn main() {
             cx.on_action(|_: &Zoom, cx| with_active_window(cx, |window, _| window.zoom_window()));
             cx.on_action(|_: &ToggleFullscreen, cx| with_active_window(cx, |window, _| window.toggle_fullscreen()));
             cx.on_action(|_: &CloseWindow, cx| {
+                if !cfg!(target_os = "macos") {
+                    if cx.active_window().is_some() && cx.active_window() == main_workspace(cx).map(|(_, handle)| handle) {
+                        request_quit(cx);
+                    } else {
+                        with_active_window(cx, |window, _| window.remove_window());
+                    }
+                    return;
+                }
                 // The main window with sessions in it is hidden, not closed (see `open_main`).
                 let main = main_workspace(cx).filter(|(workspace, _)| workspace.read(cx).has_sessions()).map(|(_, handle)| handle);
                 if main.is_some() && cx.active_window() == main {
@@ -346,32 +377,37 @@ fn main() {
                 }
             });
             cx.bind_keys([
-                KeyBinding::new("cmd-n", NewProject, None),
+                KeyBinding::new(key("cmd-n"), NewProject, None),
                 // Tab in the terminal goes to the program (completion), not to GPUI Kit's focus traversal (Root).
                 KeyBinding::new("tab", TerminalTab, Some("Terminal")),
                 KeyBinding::new("shift-tab", TerminalBackTab, Some("Terminal")),
                 // ⌘C on Root (GPUI Kit) is intercepted before the terminal's `on_key_down`.
-                KeyBinding::new("cmd-c", TerminalCopy, Some("Terminal")),
-                KeyBinding::new("cmd-o", AddFolders, None),
-                KeyBinding::new("shift-cmd-o", AllSessions, None),
-                KeyBinding::new("cmd-,", OpenSettings, None),
-                KeyBinding::new("shift-cmd-p", TogglePause, None),
-                KeyBinding::new("cmd-b", ToggleSidebar, None),
-                KeyBinding::new("alt-cmd-b", ToggleInfo, None),
-                KeyBinding::new("shift-cmd-l", ToggleTheme, None),
-                KeyBinding::new("cmd-[", GoBack, None),
-                KeyBinding::new("cmd-]", GoForward, None),
-                KeyBinding::new("cmd-k", OpenPalette, None),
-                KeyBinding::new("cmd-=", ZoomIn, None),
-                KeyBinding::new("cmd-+", ZoomIn, None),
-                KeyBinding::new("cmd--", ZoomOut, None),
-                KeyBinding::new("cmd-0", ZoomReset, None),
-                KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new(key("cmd-c"), TerminalCopy, Some("Terminal")),
+                // On Linux Root takes Ctrl+C for copying; in the terminal it interrupts the program.
+                #[cfg(not(target_os = "macos"))]
+                KeyBinding::new("ctrl-c", TerminalInterrupt, Some("Terminal")),
+                KeyBinding::new(key("cmd-o"), AddFolders, None),
+                KeyBinding::new(key("shift-cmd-o"), AllSessions, None),
+                KeyBinding::new(key("cmd-,"), OpenSettings, None),
+                KeyBinding::new(key("shift-cmd-p"), TogglePause, None),
+                KeyBinding::new(key("cmd-b"), ToggleSidebar, None),
+                KeyBinding::new(key("alt-cmd-b"), ToggleInfo, None),
+                KeyBinding::new(key("shift-cmd-l"), ToggleTheme, None),
+                KeyBinding::new(key("cmd-["), GoBack, None),
+                KeyBinding::new(key("cmd-]"), GoForward, None),
+                KeyBinding::new(key("cmd-k"), OpenPalette, None),
+                KeyBinding::new(key("cmd-="), ZoomIn, None),
+                KeyBinding::new(key("cmd-+"), ZoomIn, None),
+                KeyBinding::new(key("cmd--"), ZoomOut, None),
+                KeyBinding::new(key("cmd-0"), ZoomReset, None),
+                KeyBinding::new(key("cmd-q"), Quit, None),
+                #[cfg(target_os = "macos")]
                 KeyBinding::new("cmd-h", HideApp, None),
+                #[cfg(target_os = "macos")]
                 KeyBinding::new("alt-cmd-h", HideOthers, None),
-                KeyBinding::new("cmd-m", Minimize, None),
-                KeyBinding::new("cmd-w", CloseWindow, None),
-                KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
+                KeyBinding::new(key("cmd-m"), Minimize, None),
+                KeyBinding::new(key("cmd-w"), CloseWindow, None),
+                KeyBinding::new(key("ctrl-cmd-f"), ToggleFullscreen, None),
             ]);
             install_menus(cx);
 
@@ -465,6 +501,38 @@ fn main() {
             }
             cx.activate(true);
         });
+}
+
+/// A shortcut as this system has it: written the macOS way, given back as is on macOS. On Linux the terminal's
+/// programs own Ctrl+letter, so Pult's shortcuts are Ctrl+Shift+letter, as in Linux terminals, and Ctrl+Alt+letter
+/// where macOS has ⇧⌘ or ⌥⌘.
+pub(crate) fn key(mac: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        return mac;
+    }
+    match mac {
+        "cmd-n" => "ctrl-shift-n",
+        "cmd-c" => "ctrl-shift-c",
+        "cmd-o" => "ctrl-shift-o",
+        "shift-cmd-o" => "ctrl-alt-o",
+        "cmd-," => "ctrl-,",
+        "shift-cmd-p" => "ctrl-alt-p",
+        "cmd-b" => "ctrl-shift-b",
+        "alt-cmd-b" => "ctrl-alt-b",
+        "shift-cmd-l" => "ctrl-alt-l",
+        "cmd-[" => "ctrl-alt-[",
+        "cmd-]" => "ctrl-alt-]",
+        "cmd-k" => "ctrl-shift-k",
+        "cmd-=" => "ctrl-=",
+        "cmd-+" => "ctrl-+",
+        "cmd--" => "ctrl--",
+        "cmd-0" => "ctrl-0",
+        "cmd-q" => "ctrl-shift-q",
+        "cmd-m" => "ctrl-alt-m",
+        "cmd-w" => "ctrl-shift-w",
+        "ctrl-cmd-f" => "f11",
+        other => other,
+    }
 }
 
 /// The macOS menu; rebuilt when the language changes.

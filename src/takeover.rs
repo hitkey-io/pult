@@ -3,9 +3,9 @@
 //! (`~/.claude/sessions/<pid>.json`) gives for that session; before any signal the record is read again, so a pid
 //! that went to another process is never touched.
 
+#[cfg(target_os = "macos")]
+use std::{ffi::c_void, path::PathBuf};
 use std::{
-    ffi::c_void,
-    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -21,6 +21,7 @@ pub enum Refusal {
     Stuck,
 }
 
+#[cfg(target_os = "macos")]
 /// The app a process runs under: the first `.app` among its ancestors ("iTerm2", "Terminal", "Visual Studio Code").
 pub fn program_of(pid: u32) -> Option<String> {
     let mut pid = pid;
@@ -33,6 +34,20 @@ pub fn program_of(pid: u32) -> Option<String> {
     None
 }
 
+/// The terminal or editor a process runs under: the first known one among its ancestors.
+#[cfg(not(target_os = "macos"))]
+pub fn program_of(pid: u32) -> Option<String> {
+    let mut pid = pid;
+    for _ in 0..24 {
+        if let Some(name) = crate::linux::program_name(pid).and_then(|name| crate::linux::known_program(&name)) {
+            return Some(name.to_string());
+        }
+        pid = crate::linux::parent_of(pid).filter(|&parent| parent > 1 && parent != pid)?;
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
 /// The name of the outermost `.app` in an executable's path.
 fn app_in(path: &std::path::Path) -> Option<String> {
     let app = path.components().find_map(|part| {
@@ -43,6 +58,7 @@ fn app_in(path: &std::path::Path) -> Option<String> {
     Some(if app == "iTerm" { String::from("iTerm2") } else { app })
 }
 
+#[cfg(target_os = "macos")]
 fn path_of(pid: u32) -> Option<PathBuf> {
     let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: the buffer is as large as the call says it writes at most.
@@ -50,6 +66,7 @@ fn path_of(pid: u32) -> Option<PathBuf> {
     (length > 0).then(|| PathBuf::from(String::from_utf8_lossy(&buffer[..length as usize]).into_owned()))
 }
 
+#[cfg(target_os = "macos")]
 fn parent_of(pid: u32) -> Option<u32> {
     // SAFETY: `proc_bsdinfo` is plain data; the call fills at most `size` bytes of it.
     unsafe {
@@ -112,6 +129,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn the_app_is_the_outermost_bundle() {
         assert_eq!(app_in(std::path::Path::new("/Applications/iTerm.app/Contents/MacOS/iTerm2")).as_deref(), Some("iTerm2"));
         assert_eq!(
