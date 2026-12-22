@@ -2732,6 +2732,9 @@ pub fn open(workspace: WeakEntity<Workspace>, page: Option<usize>, cx: &mut App)
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))),
         window_min_size: Some(size(px(560.), px(560.))),
         app_id: Some("io.hitkey.pult".into()),
+        // The window draws its own frame: the close, minimize and maximize buttons then sit in the title bar's row, as
+        // on macOS, instead of in a second bar the desktop adds above it.
+        window_decorations: Some(gpui_kit::WindowDecorations::Client),
         ..TitleBar::window_options()
     };
     gpui_kit::open_window(options, cx, |window, cx| {

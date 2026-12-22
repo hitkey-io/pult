@@ -390,8 +390,9 @@ fn install_server(language: &Language) -> Result<(), Failure> {
         }
         Source::Rustup(component) => {
             need_tool("rustup")?;
-            // rustup from a distribution's package comes without a toolchain.
-            if cfg!(not(target_os = "macos")) && run("rustup show active-toolchain").is_err() {
+            // rustup from a distribution's package comes without a toolchain. `rustup show active-toolchain` says nothing and
+            // succeeds then; `rustup default` fails.
+            if cfg!(not(target_os = "macos")) && run("rustup default").is_err() {
                 run("rustup toolchain install stable --profile minimal && rustup default stable")?;
             }
             run(&format!("rustup component add {component}"))?;

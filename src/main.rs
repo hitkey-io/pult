@@ -154,6 +154,9 @@ fn open_main(cx: &mut App) {
         window_min_size: Some(size(px(720.), px(480.))),
         // On Linux the desktop finds the icon and the name by it (`assets/linux/io.hitkey.pult.desktop`).
         app_id: Some("io.hitkey.pult".into()),
+        // The window draws its own frame: the close, minimize and maximize buttons then sit in the title bar's row, as
+        // on macOS, instead of in a second bar the desktop adds above it.
+        window_decorations: Some(gpui_kit::WindowDecorations::Client),
         ..TitleBar::window_options()
     };
     let (handle, workspace) = gpui_kit::open_window(options, cx, |window, cx| {
