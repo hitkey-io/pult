@@ -1,10 +1,10 @@
 {
-  "version": "2.1.332-227",
-  "sha256": "a3508481b75901c5008c7c11bca26a843ea41504af9e4823160f48cb1257e1ef",
-  "size": 5457833,
-  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-227/fclaude-macos.zip",
+  "version": "2.1.332-228",
+  "sha256": "aa9c746c16636b712a16eb0f7ac68c53de06c54c1453bee93727a4ecc22bf680",
+  "size": 5463939,
+  "url": "https://github.com/hitkey-io/pult/releases/download/fclaude-2.1.332-228/fclaude-macos.zip",
   "arch": "arm64",
   "notes": [
-    "A session that grew past the model's window in one step no longer fails with \"400 prompt is too long\": the context estimate now counts the tool schemas that appeared since the last request (servers that connect after the first step, claude.ai connectors among them), so compaction starts in time. A request that is still answered as too long triggers one automatic compaction and one retry."
+    "The /model picker, the family aliases and the default model follow the account's model catalog instead of a built-in list. At startup fclaude asks api.anthropic.com/api/model_selector/cc with the claude.ai sign-in when its copy in ~/.forgecode/model-catalog.json is missing or older than an hour; a model released later — Opus 5.6 and Sonnet 5.6 now — appears in the picker and is used by the aliases without a new build. Without a catalog the built-in rows stay."
   ]
 }
