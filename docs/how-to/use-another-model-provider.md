@@ -73,6 +73,7 @@ Models.
 | The key was rejected or has expired… (Bedrock) | Check that the region is the one the key was issued for, or ask whoever issued it for a new key. |
 | <model> isn’t enabled on the AWS side… (Bedrock) | AWS lists the model, but the account has no subscription for it. Choose another model, or ask your company's AWS administrator to enable it. |
 | Can’t reach AWS — key saved | AWS did not answer. The key is kept; save it again later. |
+| The context shows as nearly full and is compacted at the first answer after switching to Claude | Expected when the conversation used more than half the window on GLM, MiniMax or DeepSeek: Claude counts about twice as many tokens for the same text. See [Models](../explanation/models.md). |
 | Enter a <provider> key to switch to it. | The provider has no key yet. Connect it first. |
 | Warning about `ANTHROPIC_BASE_URL` or `ANTHROPIC_API_KEY` | Your shell sets them and can override the choice. Remove them from `~/.zshrc`. |
 | Warning that Claude Code settings pin a model | Change `model` in `~/.claude/settings.json` to `sonnet`, `opus` or `haiku`. |

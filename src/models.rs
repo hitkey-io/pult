@@ -521,7 +521,9 @@ fn glm_env(config: &Config) -> Vec<(&'static str, String)> {
 }
 
 /// What MiniMax gives Claude Code on its M Plan page, plus what GLM gets too: a long timeout and no traffic or
-/// telemetry meant for Anthropic.
+/// telemetry meant for Anthropic. Compaction waits for the whole 1M window, as Claude's does: MiniMax's page says
+/// 512K, but Claude Code measures the window against it, so a conversation at half of Claude's window showed full
+/// and was compacted the moment the project moved to MiniMax (the model takes past 600K).
 fn minimax_env(config: &Config) -> Vec<(&'static str, String)> {
     let model = format!("{MINIMAX_MODEL}[1m]");
     vec![
@@ -534,13 +536,14 @@ fn minimax_env(config: &Config) -> Vec<(&'static str, String)> {
         ("ANTHROPIC_DEFAULT_HAIKU_MODEL", model.clone()),
         ("ANTHROPIC_DEFAULT_SONNET_MODEL", model.clone()),
         ("ANTHROPIC_DEFAULT_OPUS_MODEL", model),
-        ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "524288".into()),
+        ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000".into()),
         ("CLAUDE_CODE_EFFORT_LEVEL", "max".into()),
     ]
 }
 
-/// What DeepSeek gives Claude Code on its integration page (Flash for every role, subagents included; compaction at
-/// 786 432 tokens), plus what GLM and MiniMax get too: a long timeout and no traffic or telemetry meant for Anthropic.
+/// What DeepSeek gives Claude Code on its integration page (Flash for every role, subagents included), plus what GLM
+/// and MiniMax get too: a long timeout and no traffic or telemetry meant for Anthropic. Compaction waits for the whole
+/// 1M window, as Claude's does, not at the page's 786 432 tokens (the model takes past 900K).
 fn deepseek_env(config: &Config) -> Vec<(&'static str, String)> {
     let long = format!("{DEEPSEEK_MODEL}[1m]");
     vec![
@@ -555,7 +558,7 @@ fn deepseek_env(config: &Config) -> Vec<(&'static str, String)> {
         ("ANTHROPIC_DEFAULT_HAIKU_MODEL", DEEPSEEK_MODEL.to_string()),
         ("CLAUDE_CODE_SUBAGENT_MODEL", DEEPSEEK_MODEL.to_string()),
         ("CLAUDE_CODE_EFFORT_LEVEL", "max".into()),
-        ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "786432".into()),
+        ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000".into()),
     ]
 }
 
@@ -1197,7 +1200,7 @@ mod tests {
         for name in ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL"] {
             assert_eq!(env[name], "MiniMax-M4[1m]", "{name}");
         }
-        assert_eq!(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "524288");
+        assert_eq!(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "1000000");
         assert_eq!(env["CLAUDE_CODE_EFFORT_LEVEL"], "max");
         assert!(env.get("ANTHROPIC_API_KEY").is_none());
         let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&flag).unwrap().permissions()) & 0o777;
@@ -1445,7 +1448,7 @@ mod tests {
         assert_eq!(env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "deepseek-flash[1m]");
         assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "deepseek-flash");
         assert_eq!(env["CLAUDE_CODE_SUBAGENT_MODEL"], "deepseek-flash");
-        assert_eq!(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "786432");
+        assert_eq!(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "1000000");
         assert_eq!(written["worktree"]["bgIsolation"], "none", "sessions of a project share the checkout");
         assert_eq!(provider_of_model("deepseek-flash[1m]"), Provider::Deepseek);
         assert_eq!(provider_from_key(provider_key(Provider::Deepseek)), Some(Provider::Deepseek));

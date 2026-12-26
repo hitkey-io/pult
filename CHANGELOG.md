@@ -5,6 +5,10 @@ All notable changes to Pult are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Moving a project from Claude to MiniMax or DeepSeek no longer shows its context as full and compacts it: their sessions compact at one million tokens, like Claude's and GLM's, not at 512K and 768K.
+
 ## [0.12.2] - 2026-12-20
 
 ### Changed

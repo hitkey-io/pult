@@ -49,7 +49,7 @@ The variables each file sets:
 | `ANTHROPIC_DEFAULT_SONNET_MODEL` | main model + `[1m]` | `MiniMax-M4[1m]` | `deepseek-flash[1m]` |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | light model + `[1m]` | `MiniMax-M4[1m]` | `deepseek-flash` |
 | `CLAUDE_CODE_SUBAGENT_MODEL` | — | — | `deepseek-flash` |
-| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `1000000` | `524288` | `786432` |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `1000000` | `1000000` | `1000000` |
 | `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | `1000000` | — | — |
 | `CLAUDE_CODE_EFFORT_LEVEL` | — | `max` | `max` |
 | `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT` | `0` | — | — |
@@ -61,6 +61,15 @@ The `[1m]` suffix tells Claude Code to use a context window of one million token
 picked from a fixed list: `glm-5.4`, `glm-5.3-flash`, `glm-5.3`, `glm-5.2`, `glm-5.1`, `glm-5`, `glm-5-turbo`,
 `glm-4.7`, `glm-4.5-air`. Both default to `glm-5.3-flash`. MiniMax and DeepSeek have one model each, so there is
 nothing to choose.
+
+Compaction waits for the whole one-million-token window for every provider, the same as Claude's. MiniMax's and
+DeepSeek's own pages suggest smaller values (`524288`, `786432`), but Claude Code measures the context against that
+value: a conversation at half of Claude's window showed as full and was compacted the moment its project moved to
+MiniMax. Both models accept requests past those values.
+
+Claude counts about twice as many tokens as GLM, MiniMax and DeepSeek for the same conversation. Right after a switch,
+Claude Code still shows the count of the last answer, so a project that moves from another provider to Claude at more
+than half the window is compacted at its first answer on Claude: in Claude's count it no longer fits.
 
 ### Amazon Bedrock
 
