@@ -1,9 +1,10 @@
 {
-  "version": "0.12.2",
-  "sha256": "d00d89fbf103ca4e663e7af72b92f474a1611a21deded9f8c6ff8d897b6e3ab6",
-  "size": 16861103,
-  "url": "https://github.com/hitkey-io/pult/releases/download/v0.12.2/Pult-0.12.2.dmg",
+  "version": "0.12.3",
+  "sha256": "4691818f21fc4cceafa1ac028be0a2878b31197ce1612e2dbcf9de15916b7cd5",
+  "size": 16852128,
+  "url": "https://github.com/hitkey-io/pult/releases/download/v0.12.3/Pult-0.12.3.dmg",
   "notes": [
-    "Bedrock models your company's account can't use yet are greyed out in the Models menus, last and marked \"closed in AWS\"; Pult tries every model with the key when it is saved and once a day, so a model the company opens becomes available by itself"
+    "Moving a project from Claude to MiniMax or DeepSeek no longer shows its context as full and compacts it right away: their sessions now compact at one million tokens, like Claude's and GLM's",
+    "The effort you set with /effort stays in MiniMax and DeepSeek sessions; Pult no longer puts it back to the maximum"
   ]
 }
