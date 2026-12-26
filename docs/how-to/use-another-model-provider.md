@@ -55,6 +55,8 @@ You can also press ⌘K and run **This project: switch to GLM**, **This project:
 switch to DeepSeek**, **This project: switch to Bedrock** or **This project: switch to Claude**. **Models: settings…** in the same list opens Settings →
 Models.
 
+The effort level stays yours on every provider: set it with `/effort` in the session, Pult does not change it.
+
 ## Check the result
 
 - In Settings → Models, the key row says **Key is valid**.

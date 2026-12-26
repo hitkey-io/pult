@@ -51,7 +51,6 @@ The variables each file sets:
 | `CLAUDE_CODE_SUBAGENT_MODEL` | — | — | `deepseek-flash` |
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `1000000` | `1000000` | `1000000` |
 | `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | `1000000` | — | — |
-| `CLAUDE_CODE_EFFORT_LEVEL` | — | `max` | `max` |
 | `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT` | `0` | — | — |
 | `API_TIMEOUT_MS` | `3000000` | `3000000` | `3000000` |
 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | `1` | `1` | `1` |
@@ -66,6 +65,10 @@ Compaction waits for the whole one-million-token window for every provider, the 
 DeepSeek's own pages suggest smaller values (`524288`, `786432`), but Claude Code measures the context against that
 value: a conversation at half of Claude's window showed as full and was compacted the moment its project moved to
 MiniMax. Both models accept requests past those values.
+
+The effort level is not set for any provider. MiniMax's and DeepSeek's pages suggest `CLAUDE_CODE_EFFORT_LEVEL=max`,
+but that variable overrides `/effort` and the effort in Claude Code's settings, so the effort you choose would be put
+back to the maximum.
 
 Claude counts about twice as many tokens as GLM, MiniMax and DeepSeek for the same conversation. Right after a switch,
 Claude Code still shows the count of the last answer, so a project that moves from another provider to Claude at more
