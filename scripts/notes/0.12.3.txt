@@ -1,0 +1,2 @@
+Moving a project from Claude to MiniMax or DeepSeek no longer shows its context as full and compacts it right away: their sessions now compact at one million tokens, like Claude's and GLM's
+The effort you set with /effort stays in MiniMax and DeepSeek sessions; Pult no longer puts it back to the maximum
